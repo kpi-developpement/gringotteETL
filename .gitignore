@@ -1,0 +1,8 @@
+# >>> AI_CONTEXT_MAP_IGNORE >>>
+.context/*.tmp.md
+.context/__pycache__/
+.context/tools/__pycache__/
+*_context.md
+*.context.md
+context_for_llm*.md
+# <<< AI_CONTEXT_MAP_IGNORE <<<
