@@ -3,10 +3,10 @@
 > Next: `grep -i "<word>" .context/FEATURES.md` → open 1–2 files in `.context/modules/` → open only the source files you need. Rules: AGENTS.md.
 
 **Stack:** maven, Next.js 14, React 18, TypeScript
-**Files mapped:** 41 — java 18, tsx 6, css 4, yaml 2, dockerfile 2, js 2, ts 2, json 2
+**Files mapped:** 45 — java 22, tsx 6, css 4, yaml 2, dockerfile 2, js 2, ts 2, json 2
 
 ## Apps
-- `gringotts-sync/` — maven · 22 files
+- `gringotts-sync/` — maven · 26 files
 - `kyntus-control-center/` — Next.js 14, React 18, TypeScript · 18 files
 
 ## Commands
@@ -16,11 +16,11 @@
 ## Modules (12) — open `.context/modules/<file>` only for the ones you need
 - `root.md` — `./` · 1 config
 - `gringotts-sync.md` — `gringotts-sync/` · 1 config
-- `gringotts-sync-gringotts-sync-controller.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 1 controller, 2 config, 16 endpoints · words: export, heal, intervention, stat
+- `gringotts-sync-gringotts-sync-controller.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 1 controller, 2 config, 18 endpoints · words: auto, export, heal, intervention, stat
 - `gringotts-sync-domain-dto.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 3 entity, 5 dto · words: domain, import, action, export, heal, intervention
-- `gringotts-sync-integration-repository.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 2 repository · words: intervention
-- `gringotts-sync-service.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/` · 2 service · words: export
-- `gringotts-sync-test.md` — `gringotts-sync/src/test/` · 2 config, 1 test
+- `gringotts-sync-integration-repository.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 2 repository · words: integration, intervention
+- `gringotts-sync-service.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/` · 4 service · words: auto, export
+- `gringotts-sync-test.md` — `gringotts-sync/src/test/` · 2 config, 3 test · words: auto, integration
 - `kyntus-control-center.md` — `kyntus-control-center/` · 5 config · words: center, control
 - `kyntus-control-center-2.md` — `kyntus-control-center/src/app/` · 2 page · words: center, control
 - `kyntus-control-center-interventions.md` — `kyntus-control-center/src/app/interventions/` · 1 page · words: intervention
@@ -28,10 +28,11 @@
 - `kyntus-control-center-components-services.md` — `kyntus-control-center/src/` · 1 service, 2 component · words: center, control, stat
 
 ## Conventions (follow them for new files)
-- gringotts-sync/ service (2): `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/` · `.java`
+- gringotts-sync/ service (4): `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/` · `.java`
 - gringotts-sync/ repository (2): `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/repository/` · name `*Repository.java`
 - gringotts-sync/ entity (3): `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/domain/` · `.java`
 - gringotts-sync/ dto (5): `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/dto/` · name `*Request.java`
+- gringotts-sync/ test (3): `gringotts-sync/src/test/java/com/kyntus/gringotts_sync/service/`, `gringotts-sync/src/test/java/com/kyntus/gringotts_sync/` · name `*Tests.java`
 - kyntus-control-center/ page (5): `kyntus-control-center/src/app/**` (4 dirs) · `.tsx`
 - kyntus-control-center/ component (2): `kyntus-control-center/src/components/` · `.css`
 
@@ -40,7 +41,8 @@
 - CI / deploy: `docker-compose.yml`, `gringotts-sync/Dockerfile`, `kyntus-control-center/Dockerfile`
 
 ## ⚠️ Big files — grep or read a line range, never the whole file
-- `kyntus-control-center/src/app/page.tsx` ~8.6k tokens
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` ~7.6k tokens
+- `kyntus-control-center/src/app/page.tsx` ~9.4k tokens
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` ~9.0k tokens
 - `kyntus-control-center/src/app/page.module.css` ~6.5k tokens
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/ExportExcelService.java` ~5.9k tokens
+- `kyntus-control-center/src/app/interventions/page.tsx` ~5.0k tokens

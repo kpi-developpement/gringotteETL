@@ -10,7 +10,7 @@
 
 ## Files
 - `kyntus-control-center/src/app/lab/page.tsx` · page · ~1.8k tok
-- `kyntus-control-center/src/app/time-machine/page.tsx` · page · ~3.0k tok
+- `kyntus-control-center/src/app/time-machine/page.tsx` · page · ~3.1k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 

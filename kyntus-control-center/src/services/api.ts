@@ -18,6 +18,8 @@ export interface SyncStats {
   healer_status: string;
   alerts: string[];
   healer_processed_total: number;
+  auto_sync_enabled: boolean;
+  auto_sync_periods: { period: string; last_sync: string | null }[];
 }
 
 export interface PageResponse {
@@ -54,6 +56,34 @@ export const startPeriodSync = async (periods: string) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ periods }),
+    });
+    const data = await res.json();
+    return data.message || data.error;
+  } catch (err) {
+    return 'Erreur de connexion';
+  }
+};
+
+export const setAutoSync = async (enabled: boolean) => {
+  try {
+    const res = await fetch(`${API_URL}/auto-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    const data = await res.json();
+    return data.message || data.error;
+  } catch (err) {
+    return 'Erreur de connexion';
+  }
+};
+
+export const refreshDetails = async (period: string) => {
+  try {
+    const res = await fetch(`${API_URL}/refresh-details`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period }),
     });
     const data = await res.json();
     return data.message || data.error;

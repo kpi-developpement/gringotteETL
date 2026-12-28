@@ -7,7 +7,7 @@
 ## Files
 - `kyntus-control-center/src/components/StatCard.module.css` · component
 - `kyntus-control-center/src/components/StatCard.tsx` · component
-- `kyntus-control-center/src/services/api.ts` · service · ~1.9k tok
+- `kyntus-control-center/src/services/api.ts` · service · ~2.1k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 
@@ -87,6 +87,8 @@ export interface SyncStats {
   healer_status: string;
   alerts: string[];
   healer_processed_total: number;
+  auto_sync_enabled: boolean;
+  auto_sync_periods: { period: string; last_sync: string | null }[];
 }
 
 export interface PageResponse {
@@ -102,6 +104,10 @@ export const fetchStats = async (): Promise<SyncStats | null> => { … };
 export const fetchPeriodInfo = async (period: string) => { … };
 
 export const startPeriodSync = async (periods: string) => { … };
+
+export const setAutoSync = async (enabled: boolean) => { … };
+
+export const refreshDetails = async (period: string) => { … };
 
 export const stopSync = async () => { … };
 

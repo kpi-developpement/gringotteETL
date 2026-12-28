@@ -4,6 +4,7 @@ import com.kyntus.gringotts_sync.domain.Intervention;
 import com.kyntus.gringotts_sync.domain.SyncState;
 import com.kyntus.gringotts_sync.repository.InterventionRepository;
 import com.kyntus.gringotts_sync.repository.SyncStateRepository;
+import com.kyntus.gringotts_sync.service.AutoSyncService;
 import com.kyntus.gringotts_sync.service.SyncOrchestrator;
 import com.kyntus.gringotts_sync.service.ExportExcelService;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ public class DashboardController {
     private final SyncStateRepository syncStateRepository;
     private final SyncOrchestrator syncOrchestrator;
     private final ExportExcelService exportExcelService;
+    private final AutoSyncService autoSyncService;
 
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Object>> getStats() {
@@ -56,6 +58,9 @@ public class DashboardController {
         stats.put("healer_status", syncOrchestrator.getHealerStatus());
         stats.put("alerts", syncOrchestrator.getRecentAlerts());
         stats.put("healer_processed_total", syncOrchestrator.getTotalHealerProcessed());
+
+        stats.put("auto_sync_enabled", autoSyncService.isEnabled());
+        stats.put("auto_sync_periods", autoSyncService.getFreshness());
 
         return ResponseEntity.ok(stats);
     }
@@ -147,8 +152,26 @@ public class DashboardController {
 
     @PostMapping("/stop")
     public ResponseEntity<Map<String, String>> stopSync() {
+        autoSyncService.snooze();
         syncOrchestrator.stopSync();
         return ResponseEntity.ok(Map.of("message", "Arrêté."));
+    }
+
+    @PostMapping("/auto-sync")
+    public ResponseEntity<Map<String, Object>> setAutoSync(@RequestBody Map<String, Boolean> body) {
+        boolean enabled = Boolean.TRUE.equals(body.get("enabled"));
+        autoSyncService.setEnabled(enabled);
+        return ResponseEntity.ok(Map.of("ok", true, "message", "Synchronisation automatique " + (enabled ? "activée." : "désactivée.")));
+    }
+
+    @PostMapping("/refresh-details")
+    public ResponseEntity<Map<String, Object>> refreshDetails(@RequestBody Map<String, String> body) {
+        String period = body.get("period");
+        if (period == null || period.trim().isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Période invalide."));
+        }
+        int count = syncOrchestrator.refreshDetails(period);
+        return ResponseEntity.ok(Map.of("ok", true, "message", count + " détails de " + period + " remis en file d'attente."));
     }
 
     @PostMapping("/start-healer")
@@ -160,6 +183,7 @@ public class DashboardController {
 
     @PostMapping("/stop-healer")
     public ResponseEntity<Map<String, String>> stopHealer() {
+        autoSyncService.snooze();
         syncOrchestrator.stopHealer();
         return ResponseEntity.ok(Map.of("message", "Healer arrêté."));
     }

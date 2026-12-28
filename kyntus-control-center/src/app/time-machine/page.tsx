@@ -25,7 +25,7 @@ export default function TimeMachinePage() {
   const [currentPeriodActive, setCurrentPeriodActive] = useState<string | null>(null);
   const [periodInfo, setPeriodInfo] = useState<{offset: number, total: number} | null>(null);
 
-  const availableYears = ['2026', '2025', '2024'];
+  const availableYears = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => String(new Date().getFullYear() - i));
   const availableMonths = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12'];
 
   const loadStatus = async () => {

@@ -10,11 +10,11 @@ flowchart LR
   end
   subgraph s1["gringotts-sync/"]
   m1["gringotts-sync<br/><small>2 files</small>"]
-  m2["gringotts-sync/gringotts_sync…controller<br/><small>4 files · 16 endpoints</small>"]
+  m2["gringotts-sync/gringotts_sync…controller<br/><small>4 files · 18 endpoints</small>"]
   m3["gringotts-sync/domain…dto<br/><small>8 files</small>"]
   m4["gringotts-sync/integration…repository<br/><small>3 files</small>"]
-  m5["gringotts-sync/service<br/><small>2 files</small>"]
-  m6["gringotts-sync/test<br/><small>3 files</small>"]
+  m5["gringotts-sync/service<br/><small>4 files</small>"]
+  m6["gringotts-sync/test<br/><small>5 files</small>"]
   end
   subgraph s2["kyntus-control-center/"]
   m7["kyntus-control-center<br/><small>7 files</small>"]
@@ -25,10 +25,13 @@ flowchart LR
   end
   m4 -->|5| m3
   m5 -->|5| m3
-  m5 -->|4| m4
+  m5 -->|5| m4
+  m6 -->|4| m4
+  m2 -->|3| m5
+  m6 -->|3| m3
+  m6 -->|3| m5
   m2 -->|2| m3
   m2 -->|2| m4
-  m2 -->|2| m5
   m10 -->|2| m8
   m8 -->|1| m11
   m9 -->|1| m11
@@ -36,4 +39,4 @@ flowchart LR
 ```
 
 ## Request flows
-- DashboardController → ExportExcelService, SyncOrchestrator, InterventionRepository, SyncStateRepository, Intervention +1 → ActionLog  (`gringotts-sync-gringotts-sync-controller`)
+- DashboardController → AutoSyncService, ExportExcelService, SyncOrchestrator, InterventionRepository, SyncStateRepository +2 → BytelGate, ActionLog  (`gringotts-sync-gringotts-sync-controller`)

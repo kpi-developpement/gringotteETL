@@ -12,7 +12,7 @@
 - `kyntus-control-center/src/app/globals.css` · style
 - `kyntus-control-center/src/app/layout.tsx` · page
 - `kyntus-control-center/src/app/page.module.css` · style · ~6.5k tok
-- `kyntus-control-center/src/app/page.tsx` · page · ~8.6k tok
+- `kyntus-control-center/src/app/page.tsx` · page · ~9.4k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 
@@ -53,6 +53,8 @@ import {
   fetchPeriodInfo,
   rescanPeriod,
   fixPeriods,
+  setAutoSync,
+  refreshDetails,
   SyncStats
 } from '../services/api';
 import styles from './page.module.css';

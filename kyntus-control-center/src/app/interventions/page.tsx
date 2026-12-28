@@ -45,7 +45,7 @@ export default function InterventionsPage() {
 
   const [isExporting, setIsExporting] = useState(false);
 
-  const availableYears = ['2026', '2025', '2024'];
+  const availableYears = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => String(new Date().getFullYear() - i));
   const availableMonths = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12'];
 
   const loadData = async () => {

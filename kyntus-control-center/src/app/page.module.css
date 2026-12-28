@@ -294,6 +294,15 @@
   animation: cardStaggerUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
+.autoSyncCard .cardHeader {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.autoSyncCard .metricsGrid {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
 .glassCard:hover {
   transform: translateY(-3px);
   border-color: rgba(56, 189, 248, 0.32);

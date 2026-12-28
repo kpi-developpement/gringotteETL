@@ -16,6 +16,8 @@ import {
   fetchPeriodInfo,
   rescanPeriod,
   fixPeriods,
+  setAutoSync,
+  refreshDetails,
   SyncStats
 } from '../services/api';
 import styles from './page.module.css';
@@ -44,7 +46,7 @@ const IconFilterClean = () => <svg width="15" height="15" fill="none" stroke="cu
 
 export default function DashboardPage() {
   const [stats, setStats] = useState<SyncStats | null>(null);
-  const [healerMode, setHealerMode] = useState('TIME_MACHINE');
+  const [healerMode, setHealerMode] = useState('AUTO');
 
   const [periodHistory, setPeriodHistory] = useState<number[]>(Array(12).fill(0));
   const [currentPeriodSpeed, setCurrentPeriodSpeed] = useState(0);
@@ -57,7 +59,7 @@ export default function DashboardPage() {
   const [rescanSelection, setRescanSelection] = useState('2026_M02');
   const [fixSelection, setFixSelection] = useState('2026_M02');
 
-  const availableYears = ['2026', '2025', '2024'];
+  const availableYears = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => String(new Date().getFullYear() - i));
   const availableMonths = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12'];
 
   const tickCount = useRef(0);
@@ -140,6 +142,28 @@ export default function DashboardPage() {
       alert(msg);
       loadStats();
     }
+  };
+
+  const handleRefreshDetails = async () => {
+    if (window.confirm(`Voulez-vous redemander à Bouygues TOUS les détails de ${rescanSelection} ? Les détails actuels restent visibles en attendant.`)) {
+      const msg = await refreshDetails(rescanSelection);
+      alert(msg);
+      loadStats();
+    }
+  };
+
+  const handleToggleAutoSync = async () => {
+    await setAutoSync(!stats?.auto_sync_enabled);
+    loadStats();
+  };
+
+  const formatLastSync = (iso: string | null) => {
+    if (!iso) return 'Jamais';
+    const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+    if (minutes < 1) return "À l'instant";
+    if (minutes < 60) return `Il y a ${minutes} min`;
+    if (minutes < 48 * 60) return `Il y a ${Math.floor(minutes / 60)} h`;
+    return `Il y a ${Math.floor(minutes / 1440)} j`;
   };
 
   const handleSmartClean = async () => {
@@ -303,10 +327,39 @@ export default function DashboardPage() {
               {(stats?.healer_processed_total || 0).toLocaleString()}
             </span>
             <span className={styles.telemetrySub}>
-              {isHealing ? `Actif (${healerMode})` : 'En veille'}
+              {isHealing ? `Actif (${stats?.healer_mode})` : 'En veille'}
             </span>
           </div>
         </section>
+
+        {/* AUTO SYNC */}
+        {stats && (
+          <section className={`${styles.glassCard} ${styles.autoSyncCard}`}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <div className={`${styles.iconBox} ${styles.iconStandard}`}><IconRefresh /></div>
+                Synchronisation Automatique
+              </h2>
+              <button
+                className={`${styles.btnSecondary} ${styles.btnAuto} ${stats.auto_sync_enabled ? styles.btnCrimson : styles.btnCyan}`}
+                onClick={handleToggleAutoSync}
+              >
+                {stats.auto_sync_enabled ? <IconStop /> : <IconPlay />}
+                <span>{stats.auto_sync_enabled ? "Désactiver l'auto" : "Activer l'auto"}</span>
+              </button>
+            </div>
+            <div className={styles.metricsGrid}>
+              {stats.auto_sync_periods.map(p => (
+                <div key={p.period} className={styles.metricBox}>
+                  <span className={styles.metricLabel}>{p.period}</span>
+                  <span className={styles.metricValue}>
+                    {isRunning && stats.current_period === p.period ? 'En cours...' : formatLastSync(p.last_sync)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* MAIN BENTO GRID */}
         <div className={styles.mainGrid}>
@@ -458,6 +511,7 @@ export default function DashboardPage() {
                   disabled={isHealing}
                   className={styles.tmSelect}
                 >
+                  <option value="AUTO">Priorité AUTO (Périodes récentes d&apos;abord)</option>
                   <option value="TIME_MACHINE">Priorité TIME MACHINE (Plus Anciens d&apos;abord)</option>
                   <option value="RADAR">Priorité RADAR (Plus Récents d&apos;abord)</option>
                 </select>
@@ -592,6 +646,13 @@ export default function DashboardPage() {
                   >
                     <IconSearch />
                     <span>Smart Rescan</span>
+                  </button>
+                  <button
+                    className={`${styles.btnSecondary} ${styles.btnAuto} ${styles.btnCyan}`}
+                    onClick={handleRefreshDetails}
+                  >
+                    <IconRefresh />
+                    <span>Rafraîchir détails</span>
                   </button>
                 </div>
 

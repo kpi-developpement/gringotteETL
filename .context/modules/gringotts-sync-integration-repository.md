@@ -3,11 +3,11 @@
 **Path:** `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/integration`, `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/repository`
 **Content:** 2 repository · 3 files
 **Uses:** `gringotts-sync-domain-dto` (5)
-**Used by:** `gringotts-sync-service` (4), `gringotts-sync-gringotts-sync-controller` (2)
+**Used by:** `gringotts-sync-service` (5), `gringotts-sync-test` (4), `gringotts-sync-gringotts-sync-controller` (2)
 
 ## Files
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/integration/PhpApiClient.java` · other
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/repository/InterventionRepository.java` · repository · ~1.9k tok
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/repository/InterventionRepository.java` · repository · ~2.2k tok
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/repository/SyncStateRepository.java` · repository
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
@@ -71,8 +71,6 @@ public interface InterventionRepository extends JpaRepository<Intervention, Long
             @Param("type") String type
     );
 
-    List<Intervention> findByIdInterventionIn(List<String> idInterventions);
-
     List<Intervention> findByPeriode(String periode);
 
     @Modifying
@@ -103,19 +101,41 @@ public interface InterventionRepository extends JpaRepository<Intervention, Long
     @Query(value = "DELETE FROM interventions WHERE id IN :ids", nativeQuery = true)
     int deleteInterventionsByIds(@Param("ids") List<Long> ids);
 
-    @Query(value = "SELECT * FROM interventions WHERE detail_intervention IS NULL OR detail_intervention = '[]' OR detail_intervention = '' ORDER BY id DESC LIMIT 60", nativeQuery = true)
-    List<Intervention> findInterventionsWithMissingDetailsDesc();
+    String DETAIL_TO_FETCH = "(i.detailIntervention IS NULL OR i.detailIntervention IN ('', '[]', '{}') OR i.detailStale = true) " +
+            "AND (i.detailNextTry IS NULL OR i.detailNextTry <= :now) ";
 
-    @Query(value = "SELECT * FROM interventions WHERE detail_intervention IS NULL OR detail_intervention = '[]' OR detail_intervention = '' ORDER BY id ASC LIMIT 60", nativeQuery = true)
-    List<Intervention> findInterventionsWithMissingDetailsAsc();
+    @Query("SELECT i FROM Intervention i WHERE " + DETAIL_TO_FETCH +
+            "ORDER BY COALESCE(i.periode, '') DESC, COALESCE(i.detailAttempts, 0) ASC, i.id DESC")
+    List<Intervention> findDetailsToFetchRecentPeriodsFirst(@Param("now") LocalDateTime now, Pageable pageable);
 
-    @Query(value = "SELECT COUNT(*) FROM interventions WHERE detail_intervention IS NULL OR detail_intervention = '[]' OR detail_intervention = ''", nativeQuery = true)
-    long countInterventionsWithMissingDetails();
+    @Query("SELECT i FROM Intervention i WHERE " + DETAIL_TO_FETCH + "ORDER BY i.id DESC")
+    List<Intervention> findDetailsToFetchDesc(@Param("now") LocalDateTime now, Pageable pageable);
+
+    @Query("SELECT i FROM Intervention i WHERE " + DETAIL_TO_FETCH + "ORDER BY i.id ASC")
+    List<Intervention> findDetailsToFetchAsc(@Param("now") LocalDateTime now, Pageable pageable);
+
+    @Query("SELECT COUNT(i) FROM Intervention i WHERE " + DETAIL_TO_FETCH)
+    long countDetailsToFetch(@Param("now") LocalDateTime now);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Intervention i WHERE i.idIntervention IN :epsIds ORDER BY i.id")
+    List<Intervention> lockByIdInterventionIn(@Param("epsIds") List<String> epsIds);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Intervention i WHERE i.id IN :ids ORDER BY i.id")
+    List<Intervention> lockByIds(@Param("ids") List<Long> ids);
 
     @Modifying
     @Transactional
-    @Query(value = "UPDATE interventions SET detail_intervention = NULL WHERE detail_intervention = '{}'", nativeQuery = true)
+    @Query(value = "UPDATE interventions SET detail_next_try = NULL, detail_attempts = 0, " +
+            "detail_intervention = CASE WHEN detail_intervention = '{}' THEN NULL ELSE detail_intervention END " +
+            "WHERE detail_intervention = '{}' OR detail_next_try IS NOT NULL", nativeQuery = true)
     int resetFailedHeals();
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Intervention i SET i.detailStale = true, i.detailAttempts = 0, i.detailNextTry = NULL WHERE i.periode = :period")
+    int markDetailsStale(@Param("period") String period);
 
     @Modifying
     @Transactional
