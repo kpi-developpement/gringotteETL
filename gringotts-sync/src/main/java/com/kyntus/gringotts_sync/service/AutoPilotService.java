@@ -235,6 +235,8 @@ public class AutoPilotService {
                 "verify_h", verifyMs / 3_600_000));
         m.put("throttle", orchestrator.getThrottleStatus());
         m.put("bytel_paused", orchestrator.isBytelPaused());
+        m.put("quota_used", orchestrator.getQuotaUsed());
+        m.put("quota_hour", orchestrator.getHourlyQuota());
         // Compat ancienne UI
         m.put("pass", 0);
         m.put("pass_done", complete);
@@ -392,7 +394,7 @@ public class AutoPilotService {
 
     /** Vérification manuelle (bouton UI). */
     public Map<String, Object> verifyNow(String period) {
-        verify(period, System.currentTimeMillis());
+        verify(period, System.currentTimeMillis(), true);
         aggCachedAt = 0;
         return periodsOverview().stream().filter(r -> period.equals(r.get("period"))).findFirst().orElse(Map.of());
     }
@@ -481,6 +483,7 @@ public class AutoPilotService {
 
     private int verifyDue(long now, boolean onlyAfterNewScan) {
         int verified = 0;
+        if (orchestrator.isBytelPaused()) return 0;
         for (String p : scopePeriods()) {
             if (verified >= 3) break;
             long last = getLong("ap_lastscan_" + p);
@@ -495,12 +498,16 @@ public class AutoPilotService {
 
     /** ③ Vérification d'une période : total Bytel vs EPS distincts en base + orphelins. */
     private void verify(String p, long now) {
+        verify(p, now, false);
+    }
+
+    private void verify(String p, long now, boolean manual) {
         int oldTotal = orchestrator.getSavedTotal(p);
         int offset = orchestrator.getSavedOffset(p);
         long lastScan = getLong("ap_lastscan_" + p);
         status = "Vérification " + p + "…";
 
-        int remote = orchestrator.probeRemoteTotal(p);
+        int remote = orchestrator.probeRemoteTotal(p, manual);
         if (remote < 0) {
             saveStr("ap_vres_" + p, "UNREACHABLE;0;0;-1;" + now);
             saveLong("ap_verify_" + p, now - verifyMs + 15 * 60_000L); // ré-essai dans 15 min

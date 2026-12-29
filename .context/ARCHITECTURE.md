@@ -11,7 +11,7 @@ flowchart LR
   subgraph s1["gringotts-sync/"]
   m1["gringotts-sync<br/><small>2 files</small>"]
   m2["gringotts-sync/gringotts_sync…config<br/><small>4 files</small>"]
-  m3["gringotts-sync/controller<br/><small>1 files · 35 endpoints</small>"]
+  m3["gringotts-sync/controller<br/><small>1 files · 36 endpoints</small>"]
   m4["gringotts-sync/domain<br/><small>4 files</small>"]
   m5["gringotts-sync/dto…integration<br/><small>7 files</small>"]
   m6["gringotts-sync/repository<br/><small>3 files</small>"]

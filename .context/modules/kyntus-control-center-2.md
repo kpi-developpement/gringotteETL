@@ -11,7 +11,7 @@
 - `kyntus-control-center/src/app/globals.css` · style
 - `kyntus-control-center/src/app/layout.tsx` · page
 - `kyntus-control-center/src/app/page.module.css` · style · ~6.5k tok
-- `kyntus-control-center/src/app/page.tsx` · page · ~2.3k tok
+- `kyntus-control-center/src/app/page.tsx` · page · ~2.6k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 
@@ -48,7 +48,9 @@ import { PhaseSummary, ScopeCard } from '../components/cc/Phases';
 import { useLive, useToast } from '../components/cc/hooks';
 import { Card, CardHead, cx, fmtDur, Kpi, Ring, StatusDot, Toast } from '../components/cc/widgets';
 import { IBolt, IClock, IDb, IGrid, IRadar, IRobot, IShield } from '../components/cc/icons';
-import { setAutopilot } from '../services/api';
+import { setAutopilot, setQuota } from '../services/api';
 
 export default function MissionControl() { … }
+
+function QuotaRow({ used, quota, notify, refresh }: { used?: number; quota?: number; notify: (m: string) => void; refresh: () => void }) { … }
 ```

@@ -11,7 +11,7 @@
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/dto/HealRequest.java` · dto
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/dto/ImportRequest.java` · dto
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/dto/ImportResponse.java` · dto
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/integration/BytelThrottle.java` · other · ~2.3k tok
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/integration/BytelThrottle.java` · other · ~3.6k tok
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/integration/PhpApiClient.java` · other
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
@@ -109,6 +109,13 @@ public class BytelThrottle {
     private int consecutiveErrors = 0;
     private int consecutiveFastSuccesses = 0;
     private volatile long pausedUntil = 0;
+    private volatile boolean pauseIsBlock = false;
+    private int gatewayErrors = 0;
+    private int gatewayLevel = 0;
+
+    private int hourlyQuota;
+    private final java.util.TreeMap<Long, int[]> usage = new java.util.TreeMap<>();
+    private final long[] lastDemandAt = new long[2];
     private volatile String pauseReason = "";
 
     public BytelThrottle(
@@ -118,15 +125,39 @@ public class BytelThrottle {
             @Value("${kyntus.throttle.slow-response-ms:25000}") long slowResponseMs,
             @Value("${kyntus.throttle.block-pause-ms:900000}") long blockPauseMs,
             @Value("${kyntus.throttle.breaker-pause-ms:120000}") long breakerPauseMs,
-            @Value("${kyntus.throttle.breaker-threshold:6}") int breakerThreshold) { … }
+            @Value("${kyntus.throttle.breaker-threshold:6}") int breakerThreshold,
+            @Value("${kyntus.throttle.hourly-quota:900}") int hourlyQuota) { … }
 
     public boolean acquire(BooleanSupplier keepGoing) { … }
 
+    public boolean acquire(BooleanSupplier keepGoing, int cost) { … }
+
     public boolean acquireScan(BooleanSupplier keepGoing) { … }
 
-    private boolean acquire(BooleanSupplier keepGoing, boolean scan) { … }
+    public boolean acquireManual() { … }
+
+    private boolean acquire(BooleanSupplier keepGoing, boolean scan, int cost) { … }
+
+    private static final long BUCKET_MS = 5 * 60_000L;
+
+    private void spend(boolean scan, int cost) { … }
+
+    private int[] used() { … }
+
+    private boolean hasQuota(boolean scan, int cost) { … }
+
+    public synchronized int getQuotaUsed() { … }
+    public synchronized int getHourlyQuota() { … }
+
+    public synchronized void setHourlyQuota(int quota) { … }
+
+    public synchronized String exportUsage() { … }
+
+    public synchronized void importUsage(String saved) { … }
 
     public synchronized void onSuccess(long latencyMs) { … }
+
+    public synchronized void onGatewayRefusal(String reason) { … }
 
     public synchronized void onOverload(String reason) { … }
 

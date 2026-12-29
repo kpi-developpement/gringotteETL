@@ -67,6 +67,10 @@ public class SyncOrchestrator {
     @Value("${kyntus.healer.max-attempts:5}")
     private int healerMaxAttempts;
 
+    private static final String KEY_QUOTA = "bytel_quota_hour";
+    private static final String KEY_USAGE = "bytel_quota_usage";
+    private String savedUsage = "";
+
     /** Périmètre du Healer : périodes séparées par des virgules, "" = tout. Poussé par l'AutoPilot. */
     private volatile String scope = "";
 
@@ -268,7 +272,14 @@ public class SyncOrchestrator {
 
     /** Sonde légère (limit=1) : total réel Bytel d'une période. -1 si injoignable. */
     public int probeRemoteTotal(String period) {
-        if (!throttle.acquireScan(() -> true)) return -1;
+        return probeRemoteTotal(period, false);
+    }
+
+    /** manual = une personne attend la réponse : un seul essai, même pendant une pause "Bytel ne répond pas". */
+    public int probeRemoteTotal(String period, boolean manual) {
+        long deadline = System.currentTimeMillis() + 20_000;
+        if (manual ? !throttle.acquireManual()
+                : throttle.isPaused() || !throttle.acquireScan(() -> System.currentTimeMillis() < deadline)) return -1;
         long t0 = System.currentTimeMillis();
         try {
             ImportResponse resp = phpApiClient.triggerImport(0, 1, period);
@@ -339,7 +350,8 @@ public class SyncOrchestrator {
 
         if (live) {
             Map<String, Object> lv = new LinkedHashMap<>();
-            if (!throttle.acquire(() -> true)) {
+            long deadline = System.currentTimeMillis() + 20_000;
+            if (!throttle.acquire(() -> System.currentTimeMillis() < deadline)) {
                 lv.put("reachable", false);
                 lv.put("error", "Bytel en pause de protection");
             } else {
@@ -400,7 +412,9 @@ public class SyncOrchestrator {
         boolean wasPaused = throttle.isPaused();
         if (code == 403 || body.contains("Access Denied")) {
             throttle.onBlocked();
-        } else if (code == 429 || code >= 500 || body.contains("Timeout")) {
+        } else if (isGatewayRefusal(code, body)) {
+            throttle.onGatewayRefusal(bytelError(code, body));
+        } else if (code >= 500 || body.contains("Timeout")) {
             throttle.onOverload("HTTP " + code);
         } else {
             throttle.onError();
@@ -409,6 +423,41 @@ public class SyncOrchestrator {
             event(BYTEL, ERROR, null, "Protection activée : " + throttle.describe());
         }
     }
+
+    /** Le proxy PHP répond 500 et met la vraie erreur de Bytel dans le corps. */
+    private static boolean isGatewayRefusal(int code, String body) {
+        return code == 429 || code == 504 || body.contains("HTTP 429") || body.contains("HTTP 504") || body.contains("GatewayTimeout");
+    }
+
+    private static String bytelError(int code, String body) {
+        if (code == 429 || body.contains("HTTP 429")) return "Bytel : limite horaire atteinte (429)";
+        if (isGatewayRefusal(code, body)) return "Bytel ne répond pas (504 Gateway Timeout) : limite horaire atteinte ou panne chez eux";
+        return "Erreur HTTP " + code + " : " + abbreviate(body);
+    }
+
+    @jakarta.annotation.PostConstruct
+    void restoreQuota() {
+        syncStateRepository.findById(KEY_QUOTA).map(SyncState::getStateValue).ifPresent(throttle::setHourlyQuota);
+        syncStateRepository.findById(KEY_USAGE).map(SyncState::getStateValueStr).ifPresent(throttle::importUsage);
+        savedUsage = throttle.exportUsage();
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 5_000)
+    void saveUsage() {
+        String usage = throttle.exportUsage();
+        if (usage.equals(savedUsage)) return;
+        saveStateStr(KEY_USAGE, usage);
+        savedUsage = usage;
+    }
+
+    public void setHourlyQuota(int quota) {
+        throttle.setHourlyQuota(quota);
+        saveState(KEY_QUOTA, throttle.getHourlyQuota());
+        event(BYTEL, INFO, null, "Quota réglé à " + throttle.getHourlyQuota() + " requêtes par heure.");
+    }
+
+    public int getHourlyQuota() { return throttle.getHourlyQuota(); }
+    public int getQuotaUsed() { return throttle.getQuotaUsed(); }
 
     private void handleTimeout() {
         boolean wasPaused = throttle.isPaused();
@@ -793,8 +842,8 @@ public class SyncOrchestrator {
                         } else if (code == 429 || code >= 500 || body.contains("Timeout")) {
                             feed.log("TM", "ERROR", "[" + activePeriod + "] HTTP " + code + " à l'offset " + localOffset + " (essai " + attempt + "/3) · "
                                     + abbreviate(body) + " · " + throttle.describe());
-                            if (attempt == 1) event(TM, WARN, activePeriod, "Serveur Bouygues surchargé (HTTP " + code + "), ralentissement auto. Offset " + localOffset);
-                            timeMachineStatus = "Surcharge - " + throttle.describe();
+                            if (attempt == 1) event(TM, WARN, activePeriod, bytelError(code, body) + " · offset " + localOffset);
+                            timeMachineStatus = (throttle.isPaused() ? "En attente - " : "Surcharge - ") + throttle.describe();
                         } else {
                             event(TM, ERROR, activePeriod, "Erreur HTTP " + code);
                             timeMachineStatus = "Erreur HTTP " + code;
@@ -831,7 +880,7 @@ public class SyncOrchestrator {
                         // Bytel répond : seule cette page est cassée. On ne bloque pas toute la file pour elle.
                         saveState("offset_" + activePeriod, localOffset + TIME_MACHINE_BATCH);
                         event(TM, ERROR, activePeriod, "Page " + localOffset + " sautée après " + pageFailures * 3 + " échecs, elle sera relue au prochain passage.");
-                    } else {
+                    } else if (!throttle.isPaused()) { // sinon la pause commune suffit
                         timeMachineStatus = "Échecs répétés, pause 30s";
                         event(TM, ERROR, activePeriod, "3 échecs d'affilée à l'offset " + localOffset + ", pause 30s.");
                         napScan(30000, activePeriod);
@@ -1094,9 +1143,10 @@ public class SyncOrchestrator {
         if (!isHealing) return new int[5];
         List<String> idsToHeal = batch.stream().map(Intervention::getIdIntervention).toList();
         Map<String, Object> healedData = null;
+        boolean refused = false;
 
         for (int attempt = 1; attempt <= 3 && isHealing; attempt++) {
-            if (!throttle.acquire(() -> isHealing)) return new int[5];
+            if (!throttle.acquire(() -> isHealing, idsToHeal.size())) return new int[5];
             long t0 = System.currentTimeMillis();
             try {
                 Map<String, Object> response = phpApiClient.healData(idsToHeal);
@@ -1109,7 +1159,8 @@ public class SyncOrchestrator {
                 lastHealError = "Réponse PHP sans ok=true";
             } catch (RestClientResponseException e) {
                 handleHttpError(e);
-                lastHealError = "HTTP " + e.getStatusCode().value();
+                refused = isGatewayRefusal(e.getStatusCode().value(), e.getResponseBodyAsString());
+                lastHealError = bytelError(e.getStatusCode().value(), e.getResponseBodyAsString());
                 feed.log("HEALER", "ERROR", "Lot " + idsToHeal.get(0) + "… (" + idsToHeal.size() + " EPS) · HTTP " + e.getStatusCode().value()
                         + " (essai " + attempt + "/3) · " + abbreviate(e.getResponseBodyAsString()));
             } catch (ResourceAccessException e) {
@@ -1124,6 +1175,11 @@ public class SyncOrchestrator {
         }
 
         if (healedData == null && !isHealing) return new int[5];
+        if (healedData == null && refused) {
+            // Bytel ne répond à personne : ces EPS n'y sont pour rien, on ne leur compte pas d'essai
+            hFailed.addAndGet(batch.size());
+            return new int[]{0, 0, batch.size(), 0, 0};
+        }
         long tBatch = System.currentTimeMillis(); // arrêt : on ne touche à rien
 
         // 2e chance immédiate pour les IDs omis par le proxy (seulement des EPS jamais essayés : les autres ont déjà eu la leur).
@@ -1132,7 +1188,7 @@ public class SyncOrchestrator {
             final Map<String, Object> first = healedData;
             List<String> missing = idsToHeal.stream().filter(id -> !hasDetail(first.get(id))).toList();
             boolean firstTry = batch.stream().anyMatch(inv -> inv.getHealAttempts() == null || inv.getHealAttempts() == 0);
-            if (firstTry && !missing.isEmpty() && throttle.acquire(() -> isHealing)) {
+            if (firstTry && !missing.isEmpty() && throttle.acquire(() -> isHealing, missing.size())) {
                 long t0 = System.currentTimeMillis();
                 try {
                     Map<String, Object> retry = phpApiClient.healData(missing);

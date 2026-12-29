@@ -12,7 +12,7 @@ import { PhaseSummary, ScopeCard } from '../components/cc/Phases';
 import { useLive, useToast } from '../components/cc/hooks';
 import { Card, CardHead, cx, fmtDur, Kpi, Ring, StatusDot, Toast } from '../components/cc/widgets';
 import { IBolt, IClock, IDb, IGrid, IRadar, IRobot, IShield } from '../components/cc/icons';
-import { setAutopilot } from '../services/api';
+import { setAutopilot, setQuota } from '../services/api';
 
 export default function MissionControl() {
   const { stats, healer, periods, refreshAll } = useLive();
@@ -92,6 +92,7 @@ export default function MissionControl() {
               </div>
               <span className={s.mono} style={{ fontSize: '0.76rem', color: ap?.bytel_paused ? '#fda4af' : 'var(--txt-2)' }}>{ap?.throttle || '—'}</span>
             </div>
+            <QuotaRow used={ap?.quota_used} quota={ap?.quota_hour} notify={show} refresh={refreshAll} />
           </Card>
         </div>
       </div>
@@ -129,5 +130,27 @@ export default function MissionControl() {
 
       <Toast msg={toast} />
     </Shell>
+  );
+}
+
+/** Quota horaire de Bytel : ce qui est déjà consommé, et le maximum à ne pas dépasser. */
+function QuotaRow({ used, quota, notify, refresh }: { used?: number; quota?: number; notify: (m: string) => void; refresh: () => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (quota === undefined) return null;
+  const save = async () => {
+    const res = await setQuota(Number(draft));
+    notify(res?.error ? `Quota inchangé : ${res.error}` : `Quota réglé à ${res.quota_hour} requêtes par heure.`);
+    if (!res?.error) setDraft(null);
+    refresh();
+  };
+  return (
+    <div className={s.row} style={{ justifyContent: 'space-between', marginTop: 12, fontSize: '0.78rem', color: 'var(--txt-2)' }}>
+      <label htmlFor="bytel-quota">Requêtes sur 1 h : <b className={s.mono}>{used ?? 0}</b> sur</label>
+      <div className={s.row}>
+        <input id="bytel-quota" type="number" min={20} max={20000} className={s.select} style={{ width: 96 }}
+          value={draft ?? quota} onChange={e => setDraft(e.target.value)} />
+        {draft !== null && Number(draft) !== quota && <button className={s.btn} style={{ padding: '6px 10px' }} onClick={save}>Enregistrer</button>}
+      </div>
+    </div>
   );
 }

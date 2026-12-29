@@ -50,6 +50,8 @@ export interface AutoPilotInfo {
   managed_periods: string[];
   throttle: string;
   bytel_paused: boolean;
+  quota_used?: number;
+  quota_hour?: number;
 }
 
 export interface SyncEvent {
@@ -116,6 +118,8 @@ export interface HealerInfo {
   uptime_s: number;
   recent_lots: HealerLot[];
   bytel_paused: boolean;
+  quota_used?: number;
+  quota_hour?: number;
   throttle: string;
 }
 
@@ -151,6 +155,7 @@ export const verifyPeriod = (period: string) => postJson('/verify-period', { per
 /** loop = true : relues en boucle jusqu'à l'arrêt. loop = false : un seul passage. */
 export const startSelection = (periods: string[], loop: boolean) => postJson('/start-selection', { periods: periods.join(','), loop });
 export const refreshDetails = (period: string) => postJson('/refresh-details', { period });
+export const setQuota = (quota: number) => postJson('/quota', { quota });
 export const recollectPeriod = (period: string) => postJson('/recollect-period', { period });
 
 export interface EpsCheck {

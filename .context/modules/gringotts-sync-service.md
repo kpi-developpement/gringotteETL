@@ -7,14 +7,14 @@
 
 ## Files
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/ActivityFeed.java` · service
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` · service · ~9.4k tok
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` · service · ~9.5k tok
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/DetailBackfillService.java` · service
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/DetailFields.java` · service
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/EventLogService.java` · service
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/ExplorerService.java` · service · ~2.4k tok
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/ExportExcelService.java` · service · ~6.0k tok
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/PartenaireApiService.java` · service · ~5.4k tok
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` · service · ~19.6k tok
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` · service · ~20.5k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 

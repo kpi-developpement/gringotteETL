@@ -269,6 +269,15 @@ public class DashboardController {
         }
     }
 
+    /** Nombre maximum de requêtes envoyées à Bytel par heure. */
+    @PostMapping("/quota")
+    public ResponseEntity<Map<String, Object>> setQuota(@RequestBody Map<String, Integer> body) {
+        Integer quota = body.get("quota");
+        if (quota == null || quota < 20 || quota > 20_000) return ResponseEntity.badRequest().body(Map.of("error", "Choisissez un quota entre 20 et 20000."));
+        syncOrchestrator.setHourlyQuota(quota);
+        return ResponseEntity.ok(autoPilotService.describe());
+    }
+
     /** Redemande tous les détails d'une période (les anciens restent visibles en attendant). */
     @PostMapping("/refresh-details")
     public ResponseEntity<Map<String, Object>> refreshDetails(@RequestBody Map<String, String> body) {

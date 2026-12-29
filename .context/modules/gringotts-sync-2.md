@@ -111,10 +111,29 @@ class BytelThrottleTests {
 
     private static BytelThrottle throttle() { … }
 
+    private static BytelThrottle throttle(int quota) { … }
+
     @Test
     void scanKeepsItsPlaceWhenHealerIsFull() throws Exception { … }
 
     @Test
     void blockedByBytelPausesBothLanes() { … }
+
+    private static int quotaTaken(BytelThrottle t, boolean scan, int cost) { … }
+
+    @Test
+    void neverExceedsTheHourlyQuota() { … }
+
+    @Test
+    void healerLeavesHalfOfTheQuotaToAnActiveScan() { … }
+
+    @Test
+    void usageSurvivesARestart() { … }
+
+    @Test
+    void gatewayRefusalsPauseEverythingUntilBytelAnswers() { … }
+
+    @Test
+    void manualCheckNeverBypassesA403() { … }
 }
 ```

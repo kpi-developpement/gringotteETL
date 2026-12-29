@@ -17,7 +17,7 @@
 - `root.md` — `./` · 1 config
 - `gringotts-sync.md` — `gringotts-sync/` · 1 config
 - `gringotts-sync-gringotts-sync-config.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 3 config
-- `gringotts-sync-controller.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/controller/` · 1 controller, 35 endpoints · words: activity, detail, event, explorer, export, heal
+- `gringotts-sync-controller.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/controller/` · 1 controller, 36 endpoints · words: activity, detail, event, explorer, export, heal
 - `gringotts-sync-domain.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/domain/` · 4 entity · words: domain, action, event, intervention, log
 - `gringotts-sync-dto-integration.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/` · 5 dto · words: import, integration, bytel, export, heal, throttle
 - `gringotts-sync-repository.md` — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/repository/` · 3 repository · words: event, intervention
@@ -44,12 +44,12 @@
 - CI / deploy: `docker-compose.yml`, `gringotts-sync/Dockerfile`, `kyntus-control-center/Dockerfile`
 
 ## ⚠️ Big files — grep or read a line range, never the whole file
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` ~19.6k tokens
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` ~9.4k tokens
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` ~20.5k tokens
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` ~9.5k tokens
 - `kyntus-control-center/src/components/cc/cc.module.css` ~9.1k tokens
 - `kyntus-control-center/src/app/interventions/page.tsx` ~6.6k tokens
 - `kyntus-control-center/src/app/page.module.css` ~6.5k tokens
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/controller/DashboardController.java` ~6.1k tokens
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/controller/DashboardController.java` ~6.3k tokens
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/ExportExcelService.java` ~6.0k tokens
 - `kyntus-control-center/src/components/cc/fx.module.css` ~5.9k tokens
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/PartenaireApiService.java` ~5.4k tokens
