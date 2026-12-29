@@ -36,6 +36,7 @@ public class DbIndexInitializer implements ApplicationRunner {
             // Ré-essais programmés des fantômes
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_interv_retry ON interventions (periode, heal_next_at) WHERE detail_intervention = '{}'",
             // Contrôle des orphelins (EPS plus renvoyés par Bytel)
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_interv_stale ON interventions (periode, id) WHERE detail_stale_at IS NOT NULL",
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_interv_period_seen ON interventions (periode, last_seen_at)",
             // Explorateur : filtres
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_interv_period_cat ON interventions (periode, categorie)",

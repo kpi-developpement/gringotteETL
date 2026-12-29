@@ -69,6 +69,7 @@ public class DashboardController {
         stats.put("healer_status", syncOrchestrator.getHealerStatus());
         stats.put("alerts", syncOrchestrator.getRecentAlerts());
         stats.put("healer_processed_total", syncOrchestrator.getTotalHealerProcessed());
+        stats.put("scan_rate_4s", syncOrchestrator.getScanRatePer4s());
         stats.put("queued_periods", syncOrchestrator.getQueuedPeriods());
         stats.put("autopilot", autoPilotService.describe());
         stats.put("period_inserted", syncOrchestrator.getPeriodInserted());
@@ -253,6 +254,27 @@ public class DashboardController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
+    }
+
+    /** Lance les périodes choisies : en boucle non-stop (loop=true) ou pour un seul passage. */
+    @PostMapping("/start-selection")
+    public ResponseEntity<Map<String, Object>> startSelection(@RequestBody Map<String, Object> body) {
+        try {
+            List<String> periods = Arrays.asList(String.valueOf(body.getOrDefault("periods", "")).split(","));
+            boolean loop = Boolean.parseBoolean(String.valueOf(body.getOrDefault("loop", "true")));
+            autoPilotService.startSelection(periods, loop);
+            return ResponseEntity.ok(autoPilotService.describe());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    /** Redemande tous les détails d'une période (les anciens restent visibles en attendant). */
+    @PostMapping("/refresh-details")
+    public ResponseEntity<Map<String, Object>> refreshDetails(@RequestBody Map<String, String> body) {
+        String period = body.get("period");
+        if (period == null || period.isBlank()) return ResponseEntity.badRequest().body(Map.of("error", "Période invalide."));
+        return ResponseEntity.ok(Map.of("ok", true, "count", syncOrchestrator.refreshDetails(period.trim())));
     }
 
     @PostMapping("/verify-period")

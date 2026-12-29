@@ -39,6 +39,13 @@ public class AutoPilotService {
     public static final String SCOPE_CURRENT_YEAR = "CURRENT_YEAR";
     public static final String SCOPE_LAST_12 = "LAST_12";
     public static final String SCOPE_CUSTOM = "CUSTOM";
+    /** Périodes choisies à la main, relues en boucle. */
+    public static final String SCOPE_SELECTION = "SELECTION";
+    private static final String KEY_SCOPE_PERIODS = "scope_periods";
+
+    /** Pause minimale entre deux passages de la boucle non-stop sur une même période. */
+    @Value("${kyntus.autopilot.loop-minutes:5}")
+    private long loopMinutes = 5;
 
     private final SyncOrchestrator orchestrator;
     private final SyncStateRepository syncStateRepository;
@@ -87,7 +94,7 @@ public class AutoPilotService {
     @PostConstruct
     void init() {
         orchestrator.setPeriodListener(this::onPeriodComplete);
-        orchestrator.setScopeStart(periodOf(scopeStart()));
+        orchestrator.setScope(scopePeriods());
     }
 
     // ================================================================ Périmètre
@@ -102,6 +109,7 @@ public class AutoPilotService {
         YearMonth now = YearMonth.now();
         return switch (scopeMode()) {
             case SCOPE_LAST_12 -> now.minusMonths(11);
+            case SCOPE_SELECTION -> parsePeriod(Collections.min(scopePeriods())).orElse(now);
             case SCOPE_CUSTOM -> parsePeriod(Optional.ofNullable(getStr(KEY_SCOPE_START)).orElse(defaultScopeStart))
                     .filter(ym -> !ym.isAfter(now)).orElse(YearMonth.of(now.getYear(), 1));
             // Année en cours ; en janvier on garde décembre pour finir le mois écoulé.
@@ -113,6 +121,7 @@ public class AutoPilotService {
         return switch (scopeMode()) {
             case SCOPE_LAST_12 -> "12 derniers mois";
             case SCOPE_CUSTOM -> "Depuis " + periodOf(scopeStart());
+            case SCOPE_SELECTION -> "Sélection : " + String.join(", ", scopePeriods());
             default -> "Année en cours";
         };
     }
@@ -129,14 +138,44 @@ public class AutoPilotService {
         }
         saveStr(KEY_SCOPE_MODE, m);
         String sp = periodOf(scopeStart());
-        orchestrator.setScopeStart(sp);
+        orchestrator.setScope(scopePeriods());
         aggCachedAt = 0;
         orchestrator.event(AUTOPILOT, INFO, null, "Périmètre changé : " + scopeLabel() + " (" + sp + " → " + periodOf(YearMonth.now())
                 + ", " + scopePeriods().size() + " périodes). Les données hors périmètre sont conservées mais plus rafraîchies.");
     }
 
+    /**
+     * Lance tout de suite les périodes choisies, à la place de ce qui tourne.
+     * loop = true : relues en boucle jusqu'à l'arrêt manuel. loop = false : un seul passage.
+     * Dans les deux cas le Healer ne travaille que sur ces périodes.
+     */
+    public synchronized void startSelection(List<String> requested, boolean loop) {
+        List<String> periods = requested.stream().map(String::trim).filter(p -> !p.isEmpty()).distinct()
+                .sorted(Comparator.reverseOrder()).toList();
+        if (periods.isEmpty()) throw new IllegalArgumentException("Aucune période choisie.");
+        for (String p : periods) {
+            YearMonth ym = parsePeriod(p).orElseThrow(() -> new IllegalArgumentException("Période invalide : " + p));
+            if (!periodOf(ym).equals(p)) throw new IllegalArgumentException("Période invalide : " + p);
+            if (ym.isAfter(YearMonth.now())) throw new IllegalArgumentException("Période dans le futur : " + p);
+        }
+        saveStr(KEY_SCOPE_PERIODS, String.join(",", periods));
+        saveStr(KEY_SCOPE_MODE, SCOPE_SELECTION);
+        saveInt(KEY_ENABLED, loop ? 1 : 0);
+        orchestrator.setScope(periods);
+        aggCachedAt = 0;
+        status = loop ? "Boucle non-stop" : "Passage unique";
+        orchestrator.event(AUTOPILOT, SUCCESS, null, (loop ? "Boucle non-stop sur " : "Passage unique sur ") + String.join(", ", periods));
+        orchestrator.switchTo(periods);
+        if (!orchestrator.isHealing()) orchestrator.startHealer(healerMode);
+    }
+
     /** Périodes du périmètre, de la plus récente à la plus ancienne. */
     public List<String> scopePeriods() {
+        if (SCOPE_SELECTION.equals(scopeMode())) {
+            String saved = getStr(KEY_SCOPE_PERIODS);
+            if (saved != null && !saved.isBlank()) return List.of(saved.split(","));
+            return List.of(periodOf(YearMonth.now()));
+        }
         List<String> list = new ArrayList<>();
         YearMonth start = scopeStart();
         for (YearMonth ym = YearMonth.now(); !ym.isBefore(start); ym = ym.minusMonths(1)) list.add(periodOf(ym));
@@ -185,6 +224,7 @@ public class AutoPilotService {
         m.put("completeness", rows.isEmpty() ? 0 : Math.round(complete * 100.0 / rows.size()));
         m.put("phase_counts", phaseCounts);
         m.put("next_current_refresh_min", lastCur == 0 ? 0 : Math.max(0, (refreshCurrentMs - (now - lastCur)) / 60_000));
+        m.put("loop_minutes", loopMinutes);
         m.put("refresh", Map.of(
                 "current_min", refreshCurrentMs / 60_000,
                 "previous_h", refreshPreviousMs / 3_600_000,
@@ -373,7 +413,7 @@ public class AutoPilotService {
                 return;
             }
 
-            orchestrator.setScopeStart(periodOf(scopeStart()));
+            orchestrator.setScope(scopePeriods());
             orchestrator.watchdog();
             if (!orchestrator.isHealerBusy()) orchestrator.startHealer(healerMode);
 
@@ -381,12 +421,15 @@ public class AutoPilotService {
             String current = periodOf(YearMonth.now());
 
             if (orchestrator.isTimeMachineBusy()) {
-                if (getLong("ap_lastscan_" + current) > 0 && now - getLong("ap_lastscan_" + current) > refreshCurrentMs) {
+                if (scopePeriods().contains(current) && getLong("ap_lastscan_" + current) > 0 && now - getLong("ap_lastscan_" + current) > refreshCurrentMs) {
                     orchestrator.injectPriority(current, false);
                 }
                 status = "Collecte " + orchestrator.getCurrentPeriod() + " (" + orchestrator.getQueuedPeriods().size() + " en file)";
                 return;
             }
+
+            // En boucle non-stop une collecte est presque toujours due : les vérifications passent avant.
+            if (SCOPE_SELECTION.equals(scopeMode())) verifyDue(now, true);
 
             // ---- ① Collectes dues
             Map<String, String> reasons = new LinkedHashMap<>();
@@ -421,16 +464,7 @@ public class AutoPilotService {
             }
 
             // ---- ③ Vérifications dues (max 3 par tick, 1 appel Bytel chacune)
-            int verified = 0;
-            for (String p : scopePeriods()) {
-                if (verified >= 3) break;
-                long last = getLong("ap_lastscan_" + p);
-                if (last == 0) continue;
-                long vAt = getLong("ap_verify_" + p);
-                if (vAt >= last && now - vAt < verifyMs) continue;
-                verify(p, now);
-                verified++;
-            }
+            int verified = verifyDue(now, false);
             aggCachedAt = 0;
 
             long nextMin = Math.max(0, (refreshCurrentMs - (now - getLong("ap_lastscan_" + current))) / 60_000);
@@ -439,6 +473,20 @@ public class AutoPilotService {
             log.error("[AUTOPILOT] Erreur tick", e);
             status = "Erreur: " + e.getMessage();
         }
+    }
+
+    private int verifyDue(long now, boolean onlyAfterNewScan) {
+        int verified = 0;
+        for (String p : scopePeriods()) {
+            if (verified >= 3) break;
+            long last = getLong("ap_lastscan_" + p);
+            if (last == 0) continue;
+            long vAt = getLong("ap_verify_" + p);
+            if (vAt >= last && (onlyAfterNewScan || now - vAt < verifyMs)) continue;
+            verify(p, now);
+            verified++;
+        }
+        return verified;
     }
 
     /** ③ Vérification d'une période : total Bytel vs EPS distincts en base + orphelins. */
@@ -519,6 +567,7 @@ public class AutoPilotService {
     }
 
     private long refreshInterval(String p, String current) {
+        if (SCOPE_SELECTION.equals(scopeMode())) return Math.max(1, loopMinutes) * 60_000L;
         if (p.equals(current)) return refreshCurrentMs;
         if (p.equals(periodOf(YearMonth.now().minusMonths(1)))) return refreshPreviousMs;
         return refreshClosedMs;

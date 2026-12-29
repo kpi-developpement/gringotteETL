@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"${CLAUDE_PROJECT_DIR:-.}\" 2>/dev/null && { python3 .context/tools/setup_ai_context.py . --claude-hook || python .context/tools/setup_ai_context.py . --claude-hook; } >/dev/null 2>&1; exit 0",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

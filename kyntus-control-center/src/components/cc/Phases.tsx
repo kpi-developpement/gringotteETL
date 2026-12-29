@@ -6,7 +6,7 @@ import fx from './fx.module.css';
 import { Card, CardHead, cx, Segmented, Num } from './widgets';
 import { IDb, IGrid, IRadar, IRefresh, ISearch, IShield } from './icons';
 import {
-  AutoPilotInfo, checkEps, EpsCheck, PeriodRow, recollectPeriod, ScopeMode, setScope, verifyPeriod,
+  AutoPilotInfo, checkEps, EpsCheck, PeriodRow, recollectPeriod, refreshDetails, ScopeMode, setScope, verifyPeriod,
 } from '../../services/api';
 
 const fmt = (n: number | null | undefined) => (n ?? 0).toLocaleString('fr-FR');
@@ -135,6 +135,10 @@ export function PhaseBoard({ rows, selected, onSelect, notify, refresh }: {
                     onClick={() => { if (window.confirm(`Re-collecter entièrement ${r.period} ?`)) act(`r-${r.period}`, () => recollectPeriod(r.period), 'Collecte programmée.'); }}>
                     <IRefresh /> Collecter
                   </button>
+                  <button className={s.btn} style={{ padding: '6px 10px' }} disabled={busy !== null} title="Redemander tous les détails de la période"
+                    onClick={() => { if (window.confirm(`Redemander tous les détails de ${r.period} ? Les anciens restent visibles en attendant.`)) act(`d-${r.period}`, () => refreshDetails(r.period), 'Détails remis dans la file du Healer.'); }}>
+                    Détails
+                  </button>
                 </>}
               </div>
             </div>
@@ -196,7 +200,7 @@ export function ScopeCard({ ap, notify, refresh }: { ap: AutoPilotInfo | undefin
   return (
     <Card accent="amber">
       <CardHead icon={<IGrid />} title="Périmètre"
-        sub={ap ? `${ap.scope_start} → aujourd'hui · ${ap.periods_total} périodes suivies` : '…'}
+        sub={!ap ? '…' : mode === 'SELECTION' ? ap.scope_label : `${ap.scope_start} → aujourd'hui · ${ap.periods_total} périodes suivies`}
         right={
           <Segmented<ScopeMode> value={mode} onChange={m => m === 'CUSTOM' ? apply('CUSTOM', custom || ap?.scope_start || options[options.length - 1]) : apply(m)} options={[
             { value: 'CURRENT_YEAR', label: 'Année en cours' },
@@ -212,12 +216,18 @@ export function ScopeCard({ ap, notify, refresh }: { ap: AutoPilotInfo | undefin
           </select>
         </div>
       )}
+      {mode === 'SELECTION' ? (
+        <p className={fx.policyNote}>
+          Boucle sur votre sélection : chaque période est relue {ap?.loop_minutes ?? 5} min après son dernier passage. Choisissez un autre périmètre pour revenir au suivi automatique.
+        </p>
+      ) : (
       <div className={fx.policy}>
         <div><b>Mois courant</b><span>re-collecte toutes les {r?.current_min ?? '–'} min</span></div>
         <div><b>Mois précédent</b><span>toutes les {r?.previous_h ?? '–'} h</span></div>
         <div><b>Mois clos</b><span>{r && r.closed_h > 0 ? `toutes les ${r.closed_h} h` : 'jamais (vérifiés seulement)'}</span></div>
         <div><b>Vérification</b><span>toutes les {r?.verify_h ?? '–'} h · 1 appel / période</span></div>
       </div>
+      )}
       <p className={fx.policyNote}>Hors périmètre : les données restent en base mais ne sont plus ni re-collectées ni enrichies.</p>
     </Card>
   );

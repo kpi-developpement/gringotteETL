@@ -28,9 +28,11 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -65,8 +67,14 @@ public class SyncOrchestrator {
     @Value("${kyntus.healer.max-attempts:5}")
     private int healerMaxAttempts;
 
-    /** Périmètre : périodes >= scopeStart (ex "2026_M01"). "" = tout. Poussé par l'AutoPilot. */
-    private volatile String scopeStart = "";
+    /** Périmètre du Healer : périodes séparées par des virgules, "" = tout. Poussé par l'AutoPilot. */
+    private volatile String scope = "";
+
+    /** Quand des détails attendent, une page toutes les 2 s max (500 EPS / 4 s) : le reste du débit va au Healer. */
+    private static final long SCAN_INTERVAL_MS = 2_000;
+    /** Échecs d'une même page avant de la sauter (si Bytel répond ailleurs). */
+    private static final int MAX_PAGE_FAILURES = 3;
+    private final ConcurrentLinkedDeque<long[]> scanWindow = new ConcurrentLinkedDeque<>(); // [ts, EPS]
 
     private volatile NamedParameterJdbcTemplate named;
 
@@ -145,10 +153,26 @@ public class SyncOrchestrator {
     public long getPeriodStartedAt() { return periodStartedAt; }
     public int getPeriodChanged() { return periodChanged; }
     public int getHealerMaxAttempts() { return healerMaxAttempts; }
-    public String getScopeStart() { return scopeStart; }
-    public void setScopeStart(String scope) {
-        String v = scope == null ? "" : scope;
-        if (!v.equals(this.scopeStart)) { this.scopeStart = v; queueCachedAt = 0; }
+    public void setScope(Collection<String> periods) {
+        String next = String.join(",", periods);
+        if (!next.equals(scope)) {
+            scope = next;
+            queueCachedAt = 0;
+        }
+    }
+
+    private boolean inScope(String period) {
+        return scope.isEmpty() || period == null || List.of(scope.split(",")).contains(period);
+    }
+
+    /** Vitesse réelle de collecte sur la dernière minute, en EPS par tranche de 4 secondes. */
+    public long getScanRatePer4s() {
+        long now = System.currentTimeMillis();
+        while (!scanWindow.isEmpty() && now - scanWindow.peekFirst()[0] > 60_000) scanWindow.pollFirst();
+        long[] first = scanWindow.peekFirst();
+        if (first == null) return 0;
+        long span = Math.max(4_000, now - first[0]);
+        return Math.round(scanWindow.stream().mapToLong(w -> w[1]).sum() * 4_000.0 / span);
     }
 
     private NamedParameterJdbcTemplate named() {
@@ -244,7 +268,7 @@ public class SyncOrchestrator {
 
     /** Sonde légère (limit=1) : total réel Bytel d'une période. -1 si injoignable. */
     public int probeRemoteTotal(String period) {
-        if (!throttle.acquire(() -> true)) return -1;
+        if (!throttle.acquireScan(() -> true)) return -1;
         long t0 = System.currentTimeMillis();
         try {
             ImportResponse resp = phpApiClient.triggerImport(0, 1, period);
@@ -298,7 +322,7 @@ public class SyncOrchestrator {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.getId());
             m.put("periode", r.getPeriode());
-            m.put("in_scope", scopeStart.isEmpty() || r.getPeriode() == null || r.getPeriode().compareTo(scopeStart) >= 0);
+            m.put("in_scope", inScope(r.getPeriode()));
             m.put("etat", r.getEtat());
             m.put("type", r.getTypeIntervention());
             m.put("mainteneur", r.getMainteneur());
@@ -431,24 +455,31 @@ public class SyncOrchestrator {
     }
 
     public synchronized void startPeriodSync(List<String> periods) {
-        if (isRunning || (timeMachineThread != null && timeMachineThread.isAlive())) {
+        if (isRunning) {
             log.warn("Tentative de démarrage bloquée : un processus est déjà en cours.");
             return;
         }
+        launch(periods);
+    }
 
+    /** Remplace immédiatement ce qui tourne par ces périodes. Une période interrompue garde son offset. */
+    public synchronized void switchTo(List<String> periods) {
+        launch(periods);
+    }
+
+    private void launch(List<String> periods) {
         periodQueue.clear();
-        periodQueue.addAll(periods);
+        periodQueue.addAll(new LinkedHashSet<>(periods));
         currentPeriod = periodQueue.poll();
+        if (currentPeriod == null) return;
         totalPeriodProcessed = 0;
+        scanWindow.clear();
+        for (String p : periods) restartIfComplete(p);
         resetPeriodCounters();
 
         int savedOffset = getSavedState("offset_" + currentPeriod);
-        if (savedOffset > 0) {
-            event(TM, INFO, currentPeriod, "Reprise de " + currentPeriod + " à l'offset " + savedOffset
-                    + " (" + periods.size() + " période(s) en file)");
-        } else {
-            event(TM, INFO, currentPeriod, "Démarrage de " + currentPeriod + " (" + periods.size() + " période(s) en file)");
-        }
+        event(TM, INFO, currentPeriod, (savedOffset > 0 ? "Reprise de " + currentPeriod + " à l'offset " + savedOffset : "Démarrage de " + currentPeriod)
+                + " (" + periods.size() + " période(s) : " + String.join(", ", periods) + ")");
 
         isRunning = true;
         currentEta = "Initialisation...";
@@ -456,8 +487,30 @@ public class SyncOrchestrator {
         syncStartTime = System.currentTimeMillis();
         totalProcessedSinceStart = 0;
 
-        timeMachineThread = new Thread(this::timeMachineLoop, "time-machine");
-        timeMachineThread.start();
+        // Un thread en train de s'arrêter reprend simplement la nouvelle file
+        if (timeMachineThread == null || !timeMachineThread.isAlive()) {
+            timeMachineThread = new Thread(this::timeMachineThreadMain, "time-machine");
+            timeMachineThread.start();
+        }
+    }
+
+    /** Une période déjà collectée à 100% est relue depuis le début : c'est ce qui la garde à jour. */
+    private void restartIfComplete(String period) {
+        int total = getSavedState("total_" + period);
+        if (total > 0 && getSavedState("offset_" + period) >= total) saveState("offset_" + period, 0);
+    }
+
+    private void timeMachineThreadMain() {
+        while (true) {
+            timeMachineLoop();
+            synchronized (this) {
+                if (isRunning && currentPeriod != null) continue; // relancé pendant l'arrêt
+                timeMachineStatus = isRunning ? "File terminée" : "Arrêté";
+                isRunning = false;
+                timeMachineThread = null;
+                return;
+            }
+        }
     }
 
     public synchronized void rescanPeriod(String period) {
@@ -479,7 +532,7 @@ public class SyncOrchestrator {
     }
 
     public synchronized void startHealer(String mode) {
-        if (isHealing || (healerThread != null && healerThread.isAlive())) {
+        if (isHealing) {
             log.warn("Healer déjà en cours d'exécution.");
             return;
         }
@@ -489,8 +542,29 @@ public class SyncOrchestrator {
         healerStartedAt = System.currentTimeMillis();
         event(HEALER, INFO, null, "Démarrage du Healer en mode " + mode);
 
-        healerThread = new Thread(this::backgroundHealerLoop, "healer");
-        healerThread.start();
+        if (healerThread == null || !healerThread.isAlive()) {
+            healerThread = new Thread(this::healerThreadMain, "healer");
+            healerThread.start();
+        }
+    }
+
+    private void healerThreadMain() {
+        while (true) {
+            backgroundHealerLoop();
+            synchronized (this) {
+                if (isHealing) continue; // relancé pendant l'arrêt
+                healerStatus = "Arrêté";
+                healerThread = null;
+                return;
+            }
+        }
+    }
+
+    public int refreshDetails(String period) {
+        int count = interventionRepository.markDetailsStale(period, LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS));
+        queueCachedAt = 0;
+        event(HEALER, INFO, period, count + " détails de " + period + " à redemander (les anciens restent visibles).");
+        return count;
     }
 
     public synchronized void stopHealer() {
@@ -586,6 +660,8 @@ public class SyncOrchestrator {
 
     private void timeMachineLoop() {
         timeMachineStatus = "En cours d'aspiration";
+        String failingPage = "";
+        int pageFailures = 0;
 
         while (isRunning && currentPeriod != null) {
             try {
@@ -602,16 +678,17 @@ public class SyncOrchestrator {
 
                 if (localTotalApi > 0 && localOffset >= localTotalApi) {
                     finishPeriod(activePeriod, localTotalApi, false);
-                    if (!advanceToNextPeriod()) break;
+                    if (!advanceToNextPeriod(activePeriod)) break;
                     continue;
                 }
 
                 timeMachineStatus = "Scan [" + activePeriod + "] en cours...";
 
                 boolean importSuccess = false;
+                long pageStart = System.currentTimeMillis();
                 for (int attempt = 1; attempt <= 3; attempt++) {
                     try {
-                        if (!throttle.acquire(() -> isRunning)) break;
+                        if (!throttle.acquireScan(() -> isRunning && activePeriod.equals(currentPeriod))) break;
                         long t0 = System.currentTimeMillis();
                         ImportResponse importResp;
                         try {
@@ -628,7 +705,10 @@ public class SyncOrchestrator {
                         }
                         throttle.onSuccess(System.currentTimeMillis() - t0);
 
-                        if (importResp != null && importResp.isOk()) {
+                        if (importResp == null || !importResp.isOk()) {
+                            throw new IllegalStateException("Réponse PHP en erreur : " + (importResp == null ? "vide" : importResp.getError()));
+                        }
+                        {
 
                             if (importResp.getBatchCount() == 0) {
                                 if (importResp.getTotalApi() <= 0 && localOffset == 0) {
@@ -677,12 +757,13 @@ public class SyncOrchestrator {
                             localOffset = newOffset;
                             saveState("offset_" + activePeriod, localOffset);
                             saveState("total_" + activePeriod, localTotalApi);
+                            scanWindow.add(new long[]{System.currentTimeMillis(), importResp.getBatchCount()});
                             totalPeriodProcessed += importResp.getBatchCount();
                             totalProcessedSinceStart += importResp.getBatchCount();
 
                             if (totalProcessedSinceStart > 0 && syncStartTime > 0) {
                                 long elapsedMillis = System.currentTimeMillis() - syncStartTime;
-                                long millisPerItem = elapsedMillis / totalProcessedSinceStart;
+                                long millisPerItem = elapsedMillis / Math.max(1, totalProcessedSinceStart);
                                 int remainingItems = Math.max(0, localTotalApi - localOffset);
                                 currentEta = formatDuration(remainingItems * millisPerItem);
                             }
@@ -696,7 +777,7 @@ public class SyncOrchestrator {
                         if (code == 404) {
                             event(TM, ERROR, activePeriod, "Erreur 404 : endpoint PHP introuvable.");
                             timeMachineStatus = "Erreur HTTP 404";
-                            sleep(15000);
+                            napScan(15000, activePeriod);
                         } else if (code == 403 || body.contains("Access Denied")) {
                             event(TM, ERROR, activePeriod, "Bloqué par le pare-feu Bouygues (Akamai). Pause globale.");
                             timeMachineStatus = "Banni - " + throttle.describe();
@@ -708,7 +789,7 @@ public class SyncOrchestrator {
                         } else {
                             event(TM, ERROR, activePeriod, "Erreur HTTP " + code);
                             timeMachineStatus = "Erreur HTTP " + code;
-                            sleep(10000);
+                            napScan(10000, activePeriod);
                         }
                     } catch (ResourceAccessException e) {
                         feed.log("TM", "ERROR", "[" + activePeriod + "] Timeout/IO à l'offset " + localOffset + " (essai " + attempt + "/3) · " + abbreviate(e.getMessage()));
@@ -719,20 +800,33 @@ public class SyncOrchestrator {
                         timeMachineStatus = "Glitch Bouygues - Retry";
                         feed.log("TM", "ERROR", "[" + activePeriod + "] offset " + localOffset + " (essai " + attempt + "/3) · " + abbreviate(e.getMessage()));
                         event(TM, WARN, activePeriod, e.getMessage());
-                        sleep(2000);
+                        napScan(2000, activePeriod);
                     }
                 }
 
                 if (periodEmpty) {
                     finishPeriod(activePeriod, 0, true);
-                    if (!advanceToNextPeriod()) break;
+                    if (!advanceToNextPeriod(activePeriod)) break;
                     continue;
                 }
 
-                if (!importSuccess && isRunning) {
-                    timeMachineStatus = "Échecs répétés, pause 30s";
-                    event(TM, ERROR, activePeriod, "3 échecs d'affilée à l'offset " + localOffset + ", pause 30s.");
-                    sleep(30000);
+                if (importSuccess) {
+                    if (isHealing && num(healQueue().get("fresh")) + num(healQueue().get("stale")) > 0) {
+                        napScan(SCAN_INTERVAL_MS - (System.currentTimeMillis() - pageStart), activePeriod);
+                    }
+                } else if (isRunning && activePeriod.equals(currentPeriod)) {
+                    String page = activePeriod + "@" + localOffset;
+                    pageFailures = page.equals(failingPage) ? pageFailures + 1 : 1;
+                    failingPage = page;
+                    if (pageFailures >= MAX_PAGE_FAILURES && probeRemoteTotal(activePeriod) >= 0) {
+                        // Bytel répond : seule cette page est cassée. On ne bloque pas toute la file pour elle.
+                        saveState("offset_" + activePeriod, localOffset + TIME_MACHINE_BATCH);
+                        event(TM, ERROR, activePeriod, "Page " + localOffset + " sautée après " + pageFailures * 3 + " échecs, elle sera relue au prochain passage.");
+                    } else {
+                        timeMachineStatus = "Échecs répétés, pause 30s";
+                        event(TM, ERROR, activePeriod, "3 échecs d'affilée à l'offset " + localOffset + ", pause 30s.");
+                        napScan(30000, activePeriod);
+                    }
                 }
 
             } catch (Exception e) {
@@ -742,13 +836,16 @@ public class SyncOrchestrator {
                 sleep(5000);
             }
         }
-        timeMachineStatus = isRunning ? "File terminée" : "Arrêté";
-        isRunning = false;
-        log.info("Thread Time Machine arrêté.");
+    }
+
+    /** Pause interrompue par un arrêt ou un changement de période. */
+    private void napScan(long millis, String period) {
+        nap(millis, () -> isRunning && period.equals(currentPeriod));
     }
 
     /** Passe à la période suivante. false s'il n'y en a plus. */
-    private boolean advanceToNextPeriod() {
+    private synchronized boolean advanceToNextPeriod(String finished) {
+        if (!finished.equals(currentPeriod)) return currentPeriod != null; // file remplacée entre-temps
         currentPeriod = periodQueue.poll();
         if (currentPeriod == null) {
             event(TM, SUCCESS, null, "File terminée : toutes les périodes ont été traitées.");
@@ -799,6 +896,13 @@ public class SyncOrchestrator {
                             || !Objects.equals(existing.getMainteneur(), incoming.getMainteneur())
                             || !Objects.equals(existing.getPeriode(), realPeriod);
                     boolean payloadChanged = !Objects.equals(existing.getPayloadRecu(), incoming.getPayloadRecu());
+                    // Le détail récupéré avant ce changement est périmé : le Healer le redemandera
+                    if (!Objects.equals(existing.getEtat(), incoming.getEtat())
+                            || !Objects.equals(existing.getDateModificationEtat(), incoming.getDateModificationEtat())) {
+                        existing.setDetailStaleAt(seenAt.truncatedTo(ChronoUnit.MILLIS));
+                        existing.setHealAttempts(0);
+                        existing.setHealNextAt(null);
+                    }
                     if (changed || payloadChanged) {
                         existing.setEtat(incoming.getEtat());
                         existing.setDateModificationEtat(incoming.getDateModificationEtat());
@@ -833,6 +937,10 @@ public class SyncOrchestrator {
     // ------------------------------------------------------------ Healer
 
     /** Espacement des ré-essais d'un EPS sans détail (minutes) : 30 min, 2 h, 8 h, 24 h, 48 h… */
+    /** Un échec ne remplace jamais un détail existant par du vide. */
+    private static final String KEEP_DETAIL = "detail_intervention = CASE WHEN detail_intervention IS NULL OR detail_intervention IN ('', '[]') "
+            + "THEN '{}' ELSE detail_intervention END";
+
     private static final long[] HEAL_BACKOFF_MIN = {30, 120, 480, 1440, 2880, 5760};
 
     private volatile Map<String, Object> queueCache = Map.of();
@@ -843,13 +951,14 @@ public class SyncOrchestrator {
     /** File du Healer dans le périmètre (cache 10 s). */
     public Map<String, Object> healQueue() {
         if (System.currentTimeMillis() - queueCachedAt > 10_000) {
-            List<Object[]> r = interventionRepository.healQueueBreakdown(scopeStart, healerMaxAttempts);
+            List<Object[]> r = interventionRepository.healQueueBreakdown(scope, healerMaxAttempts);
             Object[] row = r.isEmpty() ? new Object[4] : r.get(0);
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("fresh", num(row[0]));
             m.put("retry_due", num(row[1]));
             m.put("backoff", num(row[2]));
             m.put("definitive", num(row[3]));
+            m.put("stale", interventionRepository.countStale(scope, healerMaxAttempts));
             queueCache = m;
             queueCachedAt = System.currentTimeMillis();
         }
@@ -870,10 +979,13 @@ public class SyncOrchestrator {
 
         while (isHealing) {
             try {
-                String scope = scopeStart;
-                List<Intervention> chunk = new ArrayList<>("TIME_MACHINE".equals(healerMode)
-                        ? interventionRepository.findFreshAsc(scope, healerChunkSize)
-                        : interventionRepository.findFreshDesc(scope, healerChunkSize));
+                String scope = this.scope;
+                // Les EPS modifiés d'abord (peu nombreux), puis les nouveaux, puis les ré-essais
+                List<Intervention> chunk = new ArrayList<>(interventionRepository.findStale(scope, healerMaxAttempts, healerChunkSize / 2));
+                int staleCount = chunk.size();
+                chunk.addAll("TIME_MACHINE".equals(healerMode)
+                        ? interventionRepository.findFreshAsc(scope, healerChunkSize - staleCount)
+                        : interventionRepository.findFreshDesc(scope, healerChunkSize - staleCount));
                 int freshCount = chunk.size();
                 if (chunk.size() < healerChunkSize) {
                     chunk.addAll(interventionRepository.findRetryDue(scope, healerMaxAttempts, healerChunkSize - chunk.size()));
@@ -881,7 +993,7 @@ public class SyncOrchestrator {
 
                 queueCachedAt = 0;
                 Map<String, Object> q = healQueue();
-                long pending = num(q.get("fresh")) + num(q.get("retry_due"));
+                long pending = num(q.get("fresh")) + num(q.get("retry_due")) + num(q.get("stale"));
 
                 if (chunk.isEmpty()) {
                     healTotal = 0;
@@ -897,14 +1009,14 @@ public class SyncOrchestrator {
                                 : "Tous les EPS du périmètre ont été traités (" + q.get("definitive") + " définitifs sans détail).");
                         announcedIdle = true;
                     }
-                    sleep(20000);
+                    nap(5000, () -> isHealing);
                     continue;
                 }
                 announcedIdle = false;
 
                 healTotal = (int) pending;
                 healCurrent = 0;
-                healerStatus = "Enrichissement : " + freshCount + " nouveaux + " + (chunk.size() - freshCount)
+                healerStatus = "Enrichissement : " + freshCount + " nouveaux ou modifiés + " + (chunk.size() - freshCount)
                         + " ré-essais | " + throttle.describe();
                 long t0 = System.currentTimeMillis();
 
@@ -933,7 +1045,7 @@ public class SyncOrchestrator {
                 healerStatus = "Lot " + done + "/" + chunk.size() + " traité | " + throttle.describe();
                 if (done > 0) {
                     event(HEALER, failed > 0 ? WARN : SUCCESS, null, String.format(
-                            "Lot de %d EPS (%d nouveaux, %d ré-essais) en %s : %d enrichis%s, %d sans détail → ré-essai programmé, %d échecs réseau%s. File : %d.",
+                            "Lot de %d EPS (%d nouveaux ou modifiés, %d ré-essais) en %s : %d enrichis%s, %d sans détail → ré-essai programmé, %d échecs réseau%s. File : %d.",
                             done, freshCount, chunk.size() - freshCount, formatDuration(dur), ok,
                             recovered > 0 ? " (dont " + recovered + " au 2e essai)" : "",
                             notFound, failed, definitive > 0 ? ", " + definitive + " classés définitifs" : "",
@@ -945,11 +1057,9 @@ public class SyncOrchestrator {
                 healerStatus = "Erreur Critique";
                 lastHealError = e.getMessage();
                 event(HEALER, ERROR, null, "Exception critique : " + e.getMessage());
-                sleep(10000);
+                nap(10000, () -> isHealing);
             }
         }
-        healerStatus = "Arrêté";
-        log.info("Thread Healer arrêté.");
     }
 
     private void recordLot(int size, int ok, int notFound, int failed, long durationMs, long queue) {
@@ -1007,12 +1117,13 @@ public class SyncOrchestrator {
         if (healedData == null && !isHealing) return new int[5];
         long tBatch = System.currentTimeMillis(); // arrêt : on ne touche à rien
 
-        // 2e chance immédiate pour les IDs omis par le proxy.
+        // 2e chance immédiate pour les IDs omis par le proxy (seulement des EPS jamais essayés : les autres ont déjà eu la leur).
         int recovered = 0;
         if (healedData != null && isHealing) {
             final Map<String, Object> first = healedData;
             List<String> missing = idsToHeal.stream().filter(id -> !hasDetail(first.get(id))).toList();
-            if (!missing.isEmpty() && throttle.acquire(() -> isHealing)) {
+            boolean firstTry = batch.stream().anyMatch(inv -> inv.getHealAttempts() == null || inv.getHealAttempts() == 0);
+            if (firstTry && !missing.isEmpty() && throttle.acquire(() -> isHealing)) {
                 long t0 = System.currentTimeMillis();
                 try {
                     Map<String, Object> retry = phpApiClient.healData(missing);
@@ -1052,7 +1163,7 @@ public class SyncOrchestrator {
                     throttle.onBanWarning(streak);
                     Timestamp later = Timestamp.valueOf(LocalDateTime.now().plusMinutes(10));
                     List<Object[]> park = batch.stream().map(inv -> new Object[]{new SqlParameterValue(Types.TIMESTAMP, later), inv.getId()}).toList();
-                    jdbcTemplate.batchUpdate("UPDATE interventions SET detail_intervention = '{}', heal_attempts = COALESCE(heal_attempts, 0), heal_next_at = ? WHERE id = ?", park);
+                    jdbcTemplate.batchUpdate("UPDATE interventions SET " + KEEP_DETAIL + ", heal_attempts = COALESCE(heal_attempts, 0), heal_next_at = ? WHERE id = ?", park);
                     feed.log("HEALER", "WARN", batch.size() + " EPS (" + idsToHeal.get(0) + "…) · lot 100% vide (" + streak
                             + "e d'affilée) → Bytel sature : on ralentit, ré-essai dans 10 min sans compter d'essai · " + throttle.describe());
                     hFailed.addAndGet(batch.size());
@@ -1065,6 +1176,7 @@ public class SyncOrchestrator {
         LocalDateTime now = LocalDateTime.now();
         List<Object[]> okUpdates = new ArrayList<>();
         List<Object[]> koUpdates = new ArrayList<>();
+        List<Object[]> freshUpdates = new ArrayList<>();
         for (Intervention inv : batch) {
             Object d = healedData == null ? null : healedData.get(inv.getIdIntervention());
             String detail = null;
@@ -1075,6 +1187,7 @@ public class SyncOrchestrator {
             if (detail != null) {
                 ok++;
                 okUpdates.add(DetailFields.parse(objectMapper, detail).params(detail, inv.getId()));
+                if (inv.getDetailStaleAt() != null) freshUpdates.add(new Object[]{inv.getId(), Timestamp.valueOf(inv.getDetailStaleAt())});
             } else {
                 if (healedData == null) failed++; else notFound++;
                 int attempts = (inv.getHealAttempts() == null ? 0 : inv.getHealAttempts()) + 1;
@@ -1087,8 +1200,12 @@ public class SyncOrchestrator {
         if (!okUpdates.isEmpty()) {
             jdbcTemplate.batchUpdate(DetailFields.UPDATE_SQL, okUpdates);
         }
+        if (!freshUpdates.isEmpty()) {
+            // Si l'EPS a encore changé pendant l'appel, detail_stale_at est plus récent et reste posé
+            jdbcTemplate.batchUpdate("UPDATE interventions SET detail_stale_at = NULL WHERE id = ? AND detail_stale_at = ?", freshUpdates);
+        }
         if (!koUpdates.isEmpty()) {
-            jdbcTemplate.batchUpdate("UPDATE interventions SET detail_intervention = '{}', heal_attempts = ?, heal_next_at = ? WHERE id = ?", koUpdates);
+            jdbcTemplate.batchUpdate("UPDATE interventions SET " + KEEP_DETAIL + ", heal_attempts = ?, heal_next_at = ? WHERE id = ?", koUpdates);
         }
 
         // Beaucoup d'IDs omis alors que Bytel répond : symptôme de surcharge -> on ralentit un peu.
@@ -1140,9 +1257,10 @@ public class SyncOrchestrator {
         m.put("running", isHealing);
         m.put("mode", healerMode);
         m.put("status", healerStatus);
-        m.put("scope_start", scopeStart);
+        m.put("scope_start", scope.isEmpty() ? "" : Collections.min(List.of(scope.split(","))));
         m.put("max_attempts", healerMaxAttempts);
-        m.put("queue", num(q.get("fresh")) + num(q.get("retry_due")));
+        m.put("queue", num(q.get("fresh")) + num(q.get("retry_due")) + num(q.get("stale")));
+        m.put("stale", num(q.get("stale")));
         m.put("fresh", num(q.get("fresh")));
         m.put("retry_due", num(q.get("retry_due")));
         m.put("backoff", num(q.get("backoff")));
@@ -1165,6 +1283,15 @@ public class SyncOrchestrator {
     }
 
     // ------------------------------------------------------------ Utils
+
+    private void nap(long millis, BooleanSupplier active) {
+        long end = System.currentTimeMillis() + millis;
+        while (active.getAsBoolean()) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return;
+            sleep(Math.min(left, 250));
+        }
+    }
 
     private void sleep(long millis) {
         try { Thread.sleep(millis); } catch (InterruptedException ignored) {}

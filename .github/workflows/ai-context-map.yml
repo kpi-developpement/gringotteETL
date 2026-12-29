@@ -1,0 +1,48 @@
+name: Update AI Context Map
+
+on:
+  push:
+    branches: ['main']
+    paths-ignore:
+      - '.context/INDEX.md'
+      - '.context/FEATURES.md'
+      - '.context/ARCHITECTURE.md'
+      - '.context/modules/**'
+      - '.context/JOURNAL.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ai-context-map
+  cancel-in-progress: false
+
+jobs:
+  update-map:
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    defaults:
+      run:
+        working-directory: '.'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Regenerate .context map
+        run: |
+          if [ ! -f ".context/tools/setup_ai_context.py" ]; then exit 0; fi
+          python .context/tools/setup_ai_context.py . --refresh
+      - name: Commit and push if changed
+        run: |
+          if [ ! -f ".context/INDEX.md" ]; then exit 0; fi
+          git add -A .context/INDEX.md .context/FEATURES.md .context/ARCHITECTURE.md .context/modules
+          if git diff --cached --quiet; then echo "map already up to date"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(ai): update context map [skip ci]"
+          for i in 1 2 3; do
+            if git push; then exit 0; fi
+            git pull --rebase origin main || { git rebase --abort; exit 0; }
+          done

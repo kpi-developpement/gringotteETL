@@ -28,8 +28,11 @@ public class BytelThrottle {
     private final int breakerThreshold;
 
     private long delayMs;
+    /** Places du Healer (dynamique). La Time Machine a toujours sa propre place : aucun des deux n'étouffe l'autre. */
     private int inFlightLimit;
     private int inFlight = 0;
+    private boolean scanInFlight = false;
+    private final ThreadLocal<Boolean> scanLane = ThreadLocal.withInitial(() -> false);
     private long nextSlotAt = 0;
     private int consecutiveErrors = 0;
     private int consecutiveFastSuccesses = 0;
@@ -39,7 +42,7 @@ public class BytelThrottle {
     public BytelThrottle(
             @Value("${kyntus.throttle.min-delay-ms:550}") long minDelayMs,
             @Value("${kyntus.throttle.max-delay-ms:15000}") long maxDelayMs,
-            @Value("${kyntus.throttle.max-in-flight:2}") int maxInFlight,
+            @Value("${kyntus.throttle.healer-max-in-flight:3}") int maxInFlight,
             @Value("${kyntus.throttle.slow-response-ms:25000}") long slowResponseMs,
             @Value("${kyntus.throttle.block-pause-ms:900000}") long blockPauseMs,
             @Value("${kyntus.throttle.breaker-pause-ms:120000}") long breakerPauseMs,
@@ -52,7 +55,7 @@ public class BytelThrottle {
         this.breakerPauseMs = breakerPauseMs;
         this.breakerThreshold = breakerThreshold;
         this.delayMs = Math.max(minDelayMs, 800);
-        this.inFlightLimit = Math.max(1, this.maxInFlight / 2);
+        this.inFlightLimit = Math.max(1, this.maxInFlight - 1);
     }
 
     /**
@@ -60,6 +63,15 @@ public class BytelThrottle {
      * Si true est retourné, l'appelant DOIT appeler release() (via onSuccess/onOverload/onBlocked/onError).
      */
     public boolean acquire(BooleanSupplier keepGoing) {
+        return acquire(keepGoing, false);
+    }
+
+    /** Place réservée à la Time Machine (et aux sondes de total). */
+    public boolean acquireScan(BooleanSupplier keepGoing) {
+        return acquire(keepGoing, true);
+    }
+
+    private boolean acquire(BooleanSupplier keepGoing, boolean scan) {
         // 1) Pause globale (403 / disjoncteur)
         while (System.currentTimeMillis() < pausedUntil) {
             if (!keepGoing.getAsBoolean()) return false;
@@ -67,11 +79,13 @@ public class BytelThrottle {
         }
         // 2) Slot de concurrence
         synchronized (this) {
-            while (inFlight >= inFlightLimit) {
+            while (scan ? scanInFlight : inFlight >= inFlightLimit) {
                 if (!keepGoing.getAsBoolean()) return false;
                 try { wait(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
             }
-            inFlight++;
+            scanLane.set(scan);
+            if (scan) scanInFlight = true;
+            else inFlight++;
         }
         // 3) Espacement global entre requêtes
         long waitMs;
@@ -96,7 +110,7 @@ public class BytelThrottle {
         } else {
             consecutiveFastSuccesses++;
             delayMs = Math.max(minDelayMs, (long) (delayMs * 0.9)); // -10% par succès : 15 s -> 0,55 s en ~30 requêtes
-            if (consecutiveFastSuccesses >= 40 && inFlightLimit < maxInFlight) {
+            if (consecutiveFastSuccesses >= 20 && inFlightLimit < maxInFlight) {
                 inFlightLimit++;
                 consecutiveFastSuccesses = 0;
             }
@@ -157,7 +171,8 @@ public class BytelThrottle {
     }
 
     private void releaseLocked() {
-        if (inFlight > 0) inFlight--;
+        if (scanLane.get()) scanInFlight = false;
+        else if (inFlight > 0) inFlight--;
         notifyAll();
     }
 

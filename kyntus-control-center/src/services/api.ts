@@ -19,13 +19,14 @@ export interface SyncStats {
   alerts: string[];
   healer_processed_total: number;
   queued_periods?: string[];
+  scan_rate_4s?: number;
   autopilot?: AutoPilotInfo;
   period_inserted?: number;
   period_updated?: number;
   event_counts_24h?: Record<string, number>;
 }
 
-export type ScopeMode = 'CURRENT_YEAR' | 'LAST_12' | 'CUSTOM';
+export type ScopeMode = 'CURRENT_YEAR' | 'LAST_12' | 'CUSTOM' | 'SELECTION';
 
 export interface AutoPilotInfo {
   enabled: boolean;
@@ -35,6 +36,7 @@ export interface AutoPilotInfo {
   scope_label: string;
   scope_start: string;
   scope_periods: string[];
+  loop_minutes?: number;
   periods_total: number;
   periods_complete: number;
   completeness: number;
@@ -146,6 +148,9 @@ const postJson = async (path: string, body: unknown) => {
 
 export const setScope = (mode: ScopeMode, start?: string) => postJson('/scope', { mode, start });
 export const verifyPeriod = (period: string) => postJson('/verify-period', { period });
+/** loop = true : relues en boucle jusqu'à l'arrêt. loop = false : un seul passage. */
+export const startSelection = (periods: string[], loop: boolean) => postJson('/start-selection', { periods: periods.join(','), loop });
+export const refreshDetails = (period: string) => postJson('/refresh-details', { period });
 export const recollectPeriod = (period: string) => postJson('/recollect-period', { period });
 
 export interface EpsCheck {

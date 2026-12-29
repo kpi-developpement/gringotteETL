@@ -12,8 +12,8 @@ import { PeriodMatrix } from '../../components/cc/Periods';
 import { EpsInspector, PhaseBoard, ScopeCard } from '../../components/cc/Phases';
 import { useLive, useToast } from '../../components/cc/hooks';
 import { Card, CardHead, cx, Num, Progress, Segmented, Sparkline, Toast } from '../../components/cc/widgets';
-import { IBolt, IClose, IDb, IGrid, IPlay, IPlus, IStop } from '../../components/cc/icons';
-import { setAutopilot, startHealer, startPeriodSync, stopHealer, stopSync } from '../../services/api';
+import { IBolt, IDb, IGrid, IPlay, IStop } from '../../components/cc/icons';
+import { setAutopilot, startHealer, startSelection, stopHealer, stopSync } from '../../services/api';
 
 type Mode = 'merged' | 'split';
 
@@ -23,7 +23,6 @@ export default function EnginesPage() {
   const [mode, setMode] = useState<Mode>('merged');
   const [selected, setSelected] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
-  const [pick, setPick] = useState('');
   const [healerMode, setHealerMode] = useState('RADAR');
 
   useEffect(() => {
@@ -41,14 +40,25 @@ export default function EnginesPage() {
   const onStartHealer = async () => { await startHealer(healerMode); show('Healer démarré.'); refreshAll(); };
   const onStopHealer = async () => { await stopHealer(); show('Healer stoppé (AutoPilot désactivé).'); refreshAll(); };
 
-  const startManual = async () => {
-    if (picked.length === 0) return show('Ajoutez au moins une période.');
-    if (ap?.enabled && !window.confirm('L’AutoPilot est actif : il reprendra la boucle après votre lancement manuel. Continuer ?')) return;
-    await startPeriodSync(picked.join(','));
-    show(`Scan manuel lancé : ${picked.join(', ')}`);
-    setPicked([]);
+  const togglePick = (p: string) => setPicked(picked.includes(p) ? picked.filter(x => x !== p) : [...picked, p]);
+  const launch = async (loop: boolean) => {
+    if (picked.length === 0) return show('Choisissez au moins une période.');
+    const res = await startSelection(picked, loop);
+    if (res?.error) return show(`Lancement impossible : ${res.error}`);
+    show(loop ? `Boucle non-stop lancée : ${picked.join(', ')}` : `Passage unique lancé : ${picked.join(', ')}`);
     refreshAll();
   };
+  const stopAll = async () => { await stopSync(); await stopHealer(); show('Tout est arrêté.'); refreshAll(); };
+  // Les 12 derniers mois sont toujours proposés, même sans aucune donnée en base
+  const choices = Array.from(new Set([
+    ...Array.from({ length: 12 }, (_, i) => {
+      const d = new Date(new Date().getFullYear(), new Date().getMonth() - i, 1);
+      return `${d.getFullYear()}_M${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }),
+    ...periodNames,
+  ])).sort().reverse();
+  const looping = !!ap?.enabled && ap.scope_mode === 'SELECTION';
+  const active = isRunning || !!healer?.running || !!ap?.enabled;
 
   const tmProgress = stats && stats.period_total > 0 ? Math.min(100, Math.round((stats.period_offset / stats.period_total) * 100)) : 0;
   const lots = (healer?.recent_lots || []).slice(0, 30).reverse();
@@ -162,32 +172,24 @@ export default function EnginesPage() {
         </Card>
 
         <Card accent="violet">
-          <CardHead icon={<IPlay />} title="Scan manuel" sub="Forcer un passage immédiat sur des périodes précises" />
-          <div className={s.row}>
-            <select className={cx(s.select, s.grow)} value={pick || periodNames[0] || ''} onChange={e => setPick(e.target.value)} disabled={isRunning}>
-              {periodNames.map(p => <option key={p} value={p}>{p}</option>)}
-            </select>
-            <button className={s.btn} disabled={isRunning} onClick={() => {
-              const p = pick || periodNames[0];
-              if (p && !picked.includes(p)) setPicked([...picked, p]);
-            }}><IPlus /> Ajouter</button>
-          </div>
-          <div className={s.chips} style={{ margin: '14px 0', minHeight: 32 }}>
-            {picked.length === 0 && <span style={{ color: 'var(--txt-3)', fontSize: '0.78rem' }}>Aucune période sélectionnée</span>}
-            {picked.map(p => (
-              <span key={p} className={cx(s.chip, s.chipActive)} style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                {p}
-                <button onClick={() => setPicked(picked.filter(x => x !== p))} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex' }}><IClose /></button>
-              </span>
+          <CardHead icon={<IPlay />} title="Choisir les périodes"
+            sub={looping ? `En boucle : ${ap?.scope_periods.join(', ')}` : 'Une ou plusieurs, en boucle ou une seule fois'}
+            right={<span className={s.mono} title="Vitesse moyenne de la liste sur la dernière minute">{(stats?.scan_rate_4s || 0).toLocaleString('fr-FR')} EPS / 4 s</span>} />
+          <div className={s.chips} style={{ margin: '4px 0 14px' }}>
+            {choices.map(p => (
+              <button key={p} type="button" aria-pressed={picked.includes(p)} onClick={() => togglePick(p)}
+                className={cx(s.chip, picked.includes(p) && s.chipActive)} style={{ cursor: 'pointer' }}>{p}</button>
             ))}
           </div>
-          <button className={cx(s.btn, s.btnSolid, s.accViolet, s.btnBlock)} disabled={isRunning || picked.length === 0} onClick={startManual}>
-            <IPlay /> Lancer le scan
-          </button>
+          <div className={s.row}>
+            <button className={cx(s.btn, s.btnSolid, s.accViolet, s.grow)} disabled={picked.length === 0} onClick={() => launch(true)}>
+              <IPlay /> Lancer en boucle{picked.length > 0 && ` (${picked.length})`}
+            </button>
+            <button className={cx(s.btn, s.grow)} disabled={picked.length === 0} onClick={() => launch(false)}>Récupérer une seule fois</button>
+            <button className={cx(s.btn, s.accRose)} disabled={!active} onClick={stopAll}><IStop /> Tout arrêter</button>
+          </div>
           <p style={{ color: 'var(--txt-3)', fontSize: '0.74rem', marginTop: 12, lineHeight: 1.5 }}>
-            {isRunning
-              ? 'Un scan est déjà en cours. Stoppez-le pour lancer un scan manuel.'
-              : 'Chaque période reprend à son offset sauvegardé. L’AutoPilot reprend sa boucle infinie dès que la file est vide.'}
+            Le lancement remplace tout de suite ce qui tourne. Le Healer ne travaille que sur les périodes choisies.
           </p>
 
           {selRow && (

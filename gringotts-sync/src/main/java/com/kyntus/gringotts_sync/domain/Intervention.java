@@ -96,6 +96,11 @@ public class Intervention {
     @Column(name = "heal_next_at")
     private LocalDateTime healNextAt;
 
+    /** L'EPS a changé chez Bytel après la récupération de son détail (null = détail à jour). */
+    @JsonProperty(value = "detail_stale_at", access = JsonProperty.Access.READ_ONLY)
+    @Column(name = "detail_stale_at")
+    private LocalDateTime detailStaleAt;
+
 
     // ---------- Champs extraits du détail Bytel (colonnes indexées pour les filtres) ----------
     /** RACC / SAV / RZO / AUTRE (extrait du détail) */
