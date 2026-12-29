@@ -1,8 +1,10 @@
 'use client';
 
+import { useState } from 'react';
 import s from './cc.module.css';
 import { cx } from './widgets';
-import { PeriodRow } from '../../services/api';
+import { IPlay, IRadar, IStop } from './icons';
+import { PeriodRow, startSelection, stopHealer, stopSync, verifyPeriod } from '../../services/api';
 
 const MONTHS = ['JAN', 'FÉV', 'MAR', 'AVR', 'MAI', 'JUN', 'JUL', 'AOÛ', 'SEP', 'OCT', 'NOV', 'DÉC'];
 
@@ -42,6 +44,59 @@ export function PeriodMatrix({ rows, selected, onSelect }: { rows: PeriodRow[]; 
   );
 }
 
+/** Ce qui manque sur une période, et le bouton pour la récupérer seule. */
+export function PeriodPanel({ row: r, autopilotOn, busy, notify, refresh }: {
+  row: PeriodRow; autopilotOn: boolean; busy: boolean; notify: (m: string) => void; refresh: () => void;
+}) {
+  const [pending, setPending] = useState<'verify' | 'launch' | 'stop' | null>(null);
+  const fmt = (n: number) => n.toLocaleString('fr-FR');
+  const active = r.state === 'ACTIVE' || r.state === 'QUEUED';
+  // Un contrôle fait avant le dernier scan, ou sans réponse de Bytel, ne prouve rien
+  const known = r.verify.status !== 'TODO' && r.verify.status !== 'WAIT';
+  const [tone, verdict] = active ? [s.calloutWarn, `Récupération en cours : ${r.progress}%`]
+    : r.gap > 0 ? [s.calloutWarn, `${fmt(r.gap)} EPS manquants`]
+    : !known ? [s.calloutWarn, 'Pas encore vérifiée : cliquez « Vérifier » pour comparer avec Bytel']
+    : [s.calloutOk, 'Aucun EPS manquant'];
+
+  const run = async (kind: 'verify' | 'launch' | 'stop', job: () => Promise<string>) => {
+    setPending(kind);
+    notify(await job());
+    setPending(null);
+    refresh();
+  };
+  const verify = () => run('verify', async () => {
+    const res = await verifyPeriod(r.period);
+    if (res?.error || !res?.verify) return 'Vérification impossible : le serveur ne répond pas.';
+    if (!res.verify.remote && !res.local_distinct) return `${r.period} : Bytel n’a renvoyé aucun total.`;
+    if (!res.verify.remote) return `${r.period} : Bytel ne répond pas, réessayez dans quelques minutes.`;
+    return res.gap > 0 ? `${r.period} : ${fmt(res.gap)} EPS manquants.` : `${r.period} : rien ne manque.`;
+  });
+  const launch = () => run('launch', async () => {
+    const res = await startSelection([r.period], false);
+    return res?.error ? `Lancement impossible : ${res.error}` : `${r.period} lancée seule.`;
+  });
+  const stop = () => run('stop', async () => { await stopSync(); await stopHealer(); return 'Tout est arrêté.'; });
+
+  return (
+    <div className={cx(s.callout, tone)} style={{ marginTop: 16, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div>
+        <b className={s.mono}>{r.period}</b> · {verdict}
+        <br />
+        <span style={{ color: 'var(--txt-2)' }}>
+          Base {fmt(r.local_distinct)} / Bytel {known && r.verify.remote ? fmt(r.verify.remote) : r.remote_total ? fmt(r.remote_total) : '?'}
+          {' · '}{fmt(r.missing_details)} sans détails · {fmt(r.phantoms)} sans réponse de Bytel · dernier scan {r.last_scan || 'jamais'}
+        </span>
+        {autopilotOn && !active && <><br /><span style={{ color: 'var(--txt-2)' }}>Désactivez l’AutoPilot pour lancer une seule période.</span></>}
+      </div>
+      <div className={s.row}>
+        <button className={s.btn} disabled={pending !== null || active} onClick={verify}><IRadar /> {pending === 'verify' ? 'Vérification…' : 'Vérifier'}</button>
+        <button className={cx(s.btn, s.btnSolid, s.accViolet)} disabled={pending !== null || active || autopilotOn} onClick={launch}><IPlay /> Lancer {r.period}</button>
+        {busy && !autopilotOn && <button className={cx(s.btn, s.accRose)} disabled={pending !== null} onClick={stop}><IStop /> Tout arrêter</button>}
+      </div>
+    </div>
+  );
+}
+
 function Row({ y, yi, curY, curM, byPeriod, selected, onSelect }: {
   y: number; yi: number; curY: number; curM: number; byPeriod: Map<string, PeriodRow>; selected?: string; onSelect?: (p: string) => void;
 }) {
@@ -71,6 +126,8 @@ function Row({ y, yi, curY, curM, byPeriod, selected, onSelect }: {
         ].filter(Boolean).join('\n');
         return (
           <div key={p} title={tip} onClick={() => onSelect?.(p)}
+            role="button" tabIndex={0} aria-pressed={selected === p} aria-label={`Période ${p}`}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect?.(p); } }}
             className={cx(s.cell, cls, selected === p && s.cellSelected)}
             style={{ animationDelay: `${(yi * 12 + i) * 18}ms` }}>
             <div className={s.cellFill} style={{ height: `${Math.max(6, cov)}%` }} />

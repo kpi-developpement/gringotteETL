@@ -11,7 +11,7 @@
 - `kyntus-control-center/src/app/globals.css` · style
 - `kyntus-control-center/src/app/layout.tsx` · page
 - `kyntus-control-center/src/app/page.module.css` · style · ~6.5k tok
-- `kyntus-control-center/src/app/page.tsx` · page · ~2.2k tok
+- `kyntus-control-center/src/app/page.tsx` · page · ~2.3k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 
@@ -43,7 +43,7 @@ import Shell from '../components/cc/Shell';
 import EventsTable from '../components/cc/EventsTable';
 import Maintenance from '../components/cc/Maintenance';
 import Pipeline from '../components/cc/Pipeline';
-import { PeriodMatrix } from '../components/cc/Periods';
+import { PeriodMatrix, PeriodPanel } from '../components/cc/Periods';
 import { PhaseSummary, ScopeCard } from '../components/cc/Phases';
 import { useLive, useToast } from '../components/cc/hooks';
 import { Card, CardHead, cx, fmtDur, Kpi, Ring, StatusDot, Toast } from '../components/cc/widgets';

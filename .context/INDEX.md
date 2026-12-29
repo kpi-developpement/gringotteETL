@@ -44,8 +44,8 @@
 - CI / deploy: `docker-compose.yml`, `gringotts-sync/Dockerfile`, `kyntus-control-center/Dockerfile`
 
 ## ⚠️ Big files — grep or read a line range, never the whole file
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` ~19.5k tokens
-- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` ~9.3k tokens
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/SyncOrchestrator.java` ~19.6k tokens
+- `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` ~9.4k tokens
 - `kyntus-control-center/src/components/cc/cc.module.css` ~9.1k tokens
 - `kyntus-control-center/src/app/interventions/page.tsx` ~6.6k tokens
 - `kyntus-control-center/src/app/page.module.css` ~6.5k tokens
@@ -55,4 +55,4 @@
 - `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/PartenaireApiService.java` ~5.4k tokens
 
 ## Health
-- TODO/FIXME/HACK: 9 — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` (4), `kyntus-control-center/src/services/api.ts` (3), `kyntus-control-center/src/components/cc/Phases.tsx` (2)
+- TODO/FIXME/HACK: 10 — `gringotts-sync/src/main/java/com/kyntus/gringotts_sync/service/AutoPilotService.java` (4), `kyntus-control-center/src/services/api.ts` (3), `kyntus-control-center/src/components/cc/Phases.tsx` (2), `kyntus-control-center/src/components/cc/Periods.tsx` (1)

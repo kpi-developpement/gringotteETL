@@ -13,7 +13,7 @@
 - `kyntus-control-center/src/components/cc/InteractiveCanvas.tsx` · component · ~1.6k tok
 - `kyntus-control-center/src/components/cc/LiveConsole.tsx` · component · ~2.3k tok
 - `kyntus-control-center/src/components/cc/Maintenance.tsx` · component · ~1.7k tok
-- `kyntus-control-center/src/components/cc/Periods.tsx` · component · ~2.4k tok
+- `kyntus-control-center/src/components/cc/Periods.tsx` · component · ~3.4k tok
 - `kyntus-control-center/src/components/cc/Phases.tsx` · component · ~4.8k tok
 - `kyntus-control-center/src/components/cc/Pipeline.tsx` · component · ~1.5k tok
 - `kyntus-control-center/src/components/cc/Shell.tsx` · component

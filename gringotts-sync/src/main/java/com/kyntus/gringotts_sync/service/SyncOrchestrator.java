@@ -464,6 +464,9 @@ public class SyncOrchestrator {
 
     /** Remplace immédiatement ce qui tourne par ces périodes. Une période interrompue garde son offset. */
     public synchronized void switchTo(List<String> periods) {
+        // Relire tout le mois, sauf s'il a été interrompu : une vérification peut avoir augmenté le total,
+        // et reprendre à l'ancien offset ferait rater les EPS modifiés des pages précédentes.
+        for (String p : periods) if (isScanFinished(p)) saveState("offset_" + p, 0);
         launch(periods);
     }
 
@@ -492,6 +495,12 @@ public class SyncOrchestrator {
             timeMachineThread = new Thread(this::timeMachineThreadMain, "time-machine");
             timeMachineThread.start();
         }
+    }
+
+    /** true si la dernière collecte commencée sur cette période est allée jusqu'au bout. */
+    public boolean isScanFinished(String period) {
+        long finishedAt = getStateLong("ap_lastscan_" + period);
+        return finishedAt > 0 && finishedAt >= getStateLong("ap_scanstart_" + period);
     }
 
     /** Une période déjà collectée à 100% est relue depuis le début : c'est ce qui la garde à jour. */

@@ -158,8 +158,11 @@ public class AutoPilotService {
             if (!periodOf(ym).equals(p)) throw new IllegalArgumentException("Période invalide : " + p);
             if (ym.isAfter(YearMonth.now())) throw new IllegalArgumentException("Période dans le futur : " + p);
         }
-        saveStr(KEY_SCOPE_PERIODS, String.join(",", periods));
-        saveStr(KEY_SCOPE_MODE, SCOPE_SELECTION);
+        // Un passage unique ne touche pas au périmètre suivi : les autres mois restent visibles et comptés
+        if (loop) {
+            saveStr(KEY_SCOPE_PERIODS, String.join(",", periods));
+            saveStr(KEY_SCOPE_MODE, SCOPE_SELECTION);
+        }
         saveInt(KEY_ENABLED, loop ? 1 : 0);
         orchestrator.setScope(periods);
         aggCachedAt = 0;
@@ -446,7 +449,8 @@ public class AutoPilotService {
                 else if (interval > 0 && now - last > interval) reason = "rafraîchissement";
                 if (reason == null) continue;
                 reasons.put(p, reason);
-                if (recollect || (last > 0 && total > 0 && offset >= total)) reset.add(p);
+                if (recollect || (last > 0 && total > 0 && offset >= total)
+                        || (SCOPE_SELECTION.equals(scopeMode()) && orchestrator.isScanFinished(p))) reset.add(p);
             }
             if (!reasons.isEmpty()) {
                 List<String> order = new ArrayList<>(reasons.keySet());
@@ -549,6 +553,12 @@ public class AutoPilotService {
         saveStr("ap_result_" + r.period(), r.inserted() + ";" + r.updated() + ";" + r.localDistinct() + ";"
                 + r.remoteTotal() + ";" + r.durationMs() + ";" + (r.empty() ? 1 : 0) + ";" + r.changed() + ";" + r.orphans());
         aggCachedAt = 0;
+        // AutoPilot coupé : personne ne contrôlera ce mois plus tard, on compare tout de suite avec Bytel (1 appel)
+        if (!isEnabled()) {
+            verify(r.period(), System.currentTimeMillis());
+            aggCachedAt = 0;
+            status = "Désactivé";
+        }
     }
 
     // ================================================================ Helpers

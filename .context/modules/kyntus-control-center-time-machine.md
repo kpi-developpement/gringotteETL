@@ -14,7 +14,7 @@
 
 ## Files
 - `kyntus-control-center/src/app/lab/page.tsx` · page · ~2.2k tok
-- `kyntus-control-center/src/app/time-machine/page.tsx` · page · ~3.8k tok
+- `kyntus-control-center/src/app/time-machine/page.tsx` · page · ~3.5k tok
 
 ## Code (signatures only: `{ … }` / `...` = body omitted — open the real file before editing)
 
@@ -69,7 +69,7 @@ import EventsTable from '../../components/cc/EventsTable';
 import LiveConsole from '../../components/cc/LiveConsole';
 import Pipeline from '../../components/cc/Pipeline';
 import { HealerPanel, TimeMachinePanel, useTmThroughput } from '../../components/cc/Engines';
-import { PeriodMatrix } from '../../components/cc/Periods';
+import { PeriodMatrix, PeriodPanel } from '../../components/cc/Periods';
 import { EpsInspector, PhaseBoard, ScopeCard } from '../../components/cc/Phases';
 import { useLive, useToast } from '../../components/cc/hooks';
 import { Card, CardHead, cx, Num, Progress, Segmented, Sparkline, Toast } from '../../components/cc/widgets';
@@ -227,8 +227,9 @@ export default function EnginesPage() {
       <div className={s.sectionTitle}>Périodes</div>
       <div className={s.split}>
         <Card accent="emerald">
-          <CardHead icon={<IGrid />} title="Matrice des périodes" sub="Cliquez une case pour filtrer les journaux" />
+          <CardHead icon={<IGrid />} title="Matrice des périodes" sub="Cliquez un mois pour voir ce qui manque et le lancer seul" />
           <PeriodMatrix rows={periods} selected={selected} onSelect={p => setSelected(p === selected ? '' : p)} />
+          {selRow && <PeriodPanel key={selRow.period} row={selRow} autopilotOn={!!ap?.enabled} busy={isRunning || !!healer?.running} notify={show} refresh={refreshAll} />}
         </Card>
 
         <Card accent="violet">
@@ -251,18 +252,6 @@ export default function EnginesPage() {
           <p style={{ color: 'var(--txt-3)', fontSize: '0.74rem', marginTop: 12, lineHeight: 1.5 }}>
             Le lancement remplace tout de suite ce qui tourne. Le Healer ne travaille que sur les périodes choisies.
           </p>
-
-          {selRow && (
-            <div className={s.callout} style={{ marginTop: 14, borderColor: 'rgba(34,211,238,0.3)', background: 'rgba(34,211,238,0.06)', color: 'var(--txt)' }}>
-              <div>
-                <b className={s.mono}>{selRow.period}</b> — base {selRow.local_distinct.toLocaleString('fr-FR')} / Bytel {selRow.remote_total ? selRow.remote_total.toLocaleString('fr-FR') : '?'}
-                {selRow.state === 'ACTIVE'
-                  ? <span style={{ color: '#67e8f9' }}> · scan en cours ({selRow.progress}%)</span>
-                  : selRow.gap > 0 && <span style={{ color: '#fcd34d' }}> · {selRow.gap.toLocaleString('fr-FR')} manquants</span>}
-                <br />Scans : {selRow.scans} · dernier {selRow.last_scan || 'jamais'} · {selRow.missing_details.toLocaleString('fr-FR')} sans détails · {selRow.phantoms.toLocaleString('fr-FR')} fantômes
-              </div>
-            </div>
-          )}
         </Card>
       </div>
 

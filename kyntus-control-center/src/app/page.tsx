@@ -7,7 +7,7 @@ import Shell from '../components/cc/Shell';
 import EventsTable from '../components/cc/EventsTable';
 import Maintenance from '../components/cc/Maintenance';
 import Pipeline from '../components/cc/Pipeline';
-import { PeriodMatrix } from '../components/cc/Periods';
+import { PeriodMatrix, PeriodPanel } from '../components/cc/Periods';
 import { PhaseSummary, ScopeCard } from '../components/cc/Phases';
 import { useLive, useToast } from '../components/cc/hooks';
 import { Card, CardHead, cx, fmtDur, Kpi, Ring, StatusDot, Toast } from '../components/cc/widgets';
@@ -27,6 +27,7 @@ export default function MissionControl() {
   const gapPeriods = scoped.filter(r => r.gap > 0).length;
   const alerts24 = (stats?.event_counts_24h?.WARN || 0) + (stats?.event_counts_24h?.ERROR || 0);
   const periodNames = periods.map(p => p.period);
+  const selRow = periods.find(p => p.period === selected);
 
   const toggleAuto = async () => {
     const res = await setAutopilot(!ap?.enabled);
@@ -115,8 +116,9 @@ export default function MissionControl() {
       {/* ================= MATRIX ================= */}
       <div className={s.sectionTitle}>Couverture des périodes</div>
       <Card accent="emerald">
-        <CardHead icon={<IGrid />} title="Matrice des périodes" sub="Cliquez une case pour filtrer le journal sur cette période" />
+        <CardHead icon={<IGrid />} title="Matrice des périodes" sub="Cliquez un mois pour voir ce qui manque et le lancer seul" />
         <PeriodMatrix rows={periods} selected={selected} onSelect={p => setSelected(p === selected ? '' : p)} />
+        {selRow && <PeriodPanel key={selRow.period} row={selRow} autopilotOn={!!ap?.enabled} busy={isRunning || !!healer?.running} notify={show} refresh={refreshAll} />}
       </Card>
 
       {/* ================= JOURNAL ================= */}
